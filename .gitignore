@@ -1,0 +1,18 @@
+# Secrets & local runtime auth (NEVER commit!)
+data/demo_credentials.local.txt
+data/auth_users.json
+.env
+*.env
+
+# Local database & Python caches
+data/bitcoin.db
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# OS / IDE junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

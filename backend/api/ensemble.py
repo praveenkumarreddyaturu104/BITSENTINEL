@@ -1,0 +1,201 @@
+"""API endpoints for AAI (Advanced AI Model Lab) + RBAC-protected model updates (ML / XML engineers only)."""
+import json
+import subprocess
+import sys
+from pathlib import Path as FilePath
+from typing import Optional
+
+from fastapi import APIRouter, Header, HTTPException, Path, Query, Request
+from pydantic import BaseModel, Field
+
+from backend.services.auth_service import ALLOWED_MODEL_EDITOR_ROLES, auth_service, now_24h
+from ml.ensemble_engine import ensemble_engine
+
+router = APIRouter(tags=["AAI Model & Governance"])
+
+BASE_DIR = FilePath(__file__).resolve().parent.parent.parent
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class ThresholdUpdateRequest(BaseModel):
+    thr_medium: float = Field(..., ge=0.01, le=0.98)
+    thr_high: float = Field(..., ge=0.02, le=0.99)
+
+
+def _require_model_engineer(authorization: Optional[str], action: str) -> dict:
+    sess = auth_service.get_session(authorization)
+    if not sess:
+        auth_service.log_audit("anonymous", "unauthenticated", action, "DENIED", "Missing or expired Bearer token (401)")
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required. Sign in as an ML or XML/XAI engineer to update models.",
+        )
+    if sess["role"] not in ALLOWED_MODEL_EDITOR_ROLES:
+        auth_service.log_audit(
+            sess["username"],
+            sess["role"],
+            action,
+            "DENIED",
+            "Insufficient role privilege — restricted to ML / XML engineers (403)",
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: only ML or XML/XAI engineers are permitted to update or retrain models.",
+        )
+    return sess
+
+
+@router.post("/auth/login")
+def login(payload: LoginRequest, request: Request):
+    client_ip = request.client.host if request.client else "local"
+    sess, code, msg = auth_service.login(payload.username, payload.password, client_ip=client_ip)
+    if code != 200:
+        raise HTTPException(status_code=code, detail=msg)
+    return sess
+
+
+@router.post("/auth/logout")
+def logout(authorization: Optional[str] = Header(None)):
+    auth_service.logout(authorization)
+    return {"logged_out": True}
+
+
+@router.get("/auth/me")
+def get_me(authorization: Optional[str] = Header(None)):
+    sess = auth_service.get_session(authorization)
+    if not sess:
+        raise HTTPException(status_code=401, detail="Not authenticated.")
+    return sess
+
+
+@router.get("/model/status")
+def get_model_status():
+    return ensemble_engine.get_status()
+
+
+@router.get("/model/audit-log")
+def get_model_audit_log(limit: int = Query(30, ge=1, le=100)):
+    return {"items": auth_service.get_audit_log(limit=limit)}
+
+
+@router.post("/model/thresholds")
+def update_model_thresholds(
+    payload: ThresholdUpdateRequest,
+    authorization: Optional[str] = Header(None),
+):
+    sess = _require_model_engineer(authorization, "update_thresholds")
+    if payload.thr_medium >= payload.thr_high:
+        raise HTTPException(status_code=400, detail="thr_medium must be strictly less than thr_high.")
+    if not ensemble_engine.ensure_loaded() or ensemble_engine.model_dir is None:
+        raise HTTPException(status_code=503, detail="AAI model ensemble is unavailable.")
+
+    ts = now_24h()
+    overrides = {
+        "thr_medium": round(float(payload.thr_medium), 4),
+        "thr_high": round(float(payload.thr_high), 4),
+        "updated_by": sess["username"],
+        "role": sess["role"],
+        "updated_at_24h": ts,
+    }
+    ov_path = ensemble_engine.model_dir / "threshold_overrides.json"
+    ov_path.write_text(json.dumps(overrides, indent=2), encoding="utf-8")
+
+    # Apply live in-memory
+    ensemble_engine.fusion_info["thr_medium"] = overrides["thr_medium"]
+    ensemble_engine.fusion_info["thr_high"] = overrides["thr_high"]
+    ensemble_engine.fusion_info["updated_by"] = sess["username"]
+    ensemble_engine.fusion_info["updated_at_24h"] = ts
+
+    auth_service.log_audit(
+        sess["username"],
+        sess["role"],
+        "update_thresholds",
+        "ALLOWED",
+        f"thr_medium={overrides['thr_medium']}, thr_high={overrides['thr_high']}",
+    )
+    return {"updated": True, **overrides}
+
+
+@router.post("/model/retrain-iforest")
+def retrain_isolation_forest(authorization: Optional[str] = Header(None)):
+    sess = _require_model_engineer(authorization, "retrain_iforest")
+    script = BASE_DIR / "ml" / "fix_iforest.py"
+    if not script.exists():
+        raise HTTPException(status_code=500, detail="Retraining script unavailable.")
+
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(script)],
+            cwd=str(BASE_DIR),
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=True,
+        )
+    except subprocess.TimeoutExpired:
+        auth_service.log_audit(sess["username"], sess["role"], "retrain_iforest", "FAILED", "Timed out after 90s")
+        raise HTTPException(status_code=504, detail="Retraining timed out.")
+    except subprocess.CalledProcessError:
+        auth_service.log_audit(sess["username"], sess["role"], "retrain_iforest", "FAILED", "Retraining script error")
+        raise HTTPException(status_code=500, detail="Retraining failed; check server logs.")
+
+    # Force clean reload of ensemble engine so new v2 metrics/scores are live
+    with ensemble_engine._lock:
+        ensemble_engine._loaded = False
+        ensemble_engine._load_error = None
+    ensemble_engine.ensure_loaded()
+
+    metrics_path = ensemble_engine.model_dir / "iforest_v2_metrics.json" if ensemble_engine.model_dir else None
+    new_metrics = json.loads(metrics_path.read_text(encoding="utf-8")) if (metrics_path and metrics_path.exists()) else {}
+    test_roc = new_metrics.get("test", {}).get("roc_auc")
+    auth_service.log_audit(
+        sess["username"],
+        sess["role"],
+        "retrain_iforest",
+        "ALLOWED",
+        f"Retrained IForest v2 (Test ROC-AUC={test_roc:.4f})" if isinstance(test_roc, float) else "Retrained IForest v2",
+    )
+    return {
+        "retrained": True,
+        "triggered_by": sess["username"],
+        "role": sess["role"],
+        "timestamp_24h": now_24h(),
+        "metrics": new_metrics,
+        "log_tail": proc.stdout.strip().splitlines()[-4:],
+    }
+
+
+@router.get("/model/replay/summary")
+def get_replay_summary():
+    return ensemble_engine.get_replay_summary()
+
+
+@router.get("/model/replay/top")
+def get_replay_top(
+    limit: int = Query(20, ge=1, le=100),
+    step: Optional[int] = Query(None, ge=30, le=49),
+    label: Optional[str] = Query(None, pattern="^(all|illicit|licit|unknown|All|Illicit|Licit|Unknown)$"),
+):
+    lbl = None if (label is None or label.lower() == "all") else label.lower()
+    items = ensemble_engine.get_top_transactions(limit=limit, step=step, label=lbl)
+    return {
+        "count": len(items),
+        "step_filter": step,
+        "label_filter": lbl or "all",
+        "items": items,
+    }
+
+
+@router.get("/model/replay/tx/{tx_id}")
+def inspect_replay_tx(
+    tx_id: str = Path(..., pattern=r"^\d{1,18}$"),
+    hops: int = Query(1, ge=1, le=2),
+):
+    result = ensemble_engine.inspect_transaction(int(tx_id), hops=hops)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Transaction ID not found in AAI replay bundle.")
+    return result

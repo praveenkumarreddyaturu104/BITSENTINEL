@@ -1,0 +1,164 @@
+import logging
+import threading
+import time
+from collections import defaultdict, deque
+from typing import Deque, Dict
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from backend.api import ensemble, investigation, mempool, transactions, wallets
+from backend.config import (
+    ALLOWED_ORIGINS,
+    MEMPOOL_RATE_LIMIT_RPM,
+    RATE_LIMIT_REQUESTS_PER_MIN,
+    STATIC_DIR,
+    TEMPLATES_DIR,
+)
+from backend.services.database import init_database, seed_database
+
+logger = logging.getLogger("bitsentinel")
+
+# Initialize DB on import/startup
+init_database()
+seed_database()
+
+app = FastAPI(
+    title="BitSentinel - Mempool Surveillance",
+    description="AI-Powered Monitoring & Analysis of Bitcoin Transaction (Mempool Surveillance)",
+    version="2.2.0",
+)
+
+# Strict CORS (no wildcard with credentials)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
+
+# In-memory sliding-window rate limiter (protects local API & live proxy quotas)
+_rate_lock = threading.Lock()
+_rate_buckets: Dict[str, Deque[float]] = defaultdict(deque)
+
+
+def _check_rate_limit(key: str, limit_per_min: int) -> bool:
+    now = time.monotonic()
+    cutoff = now - 60.0
+    with _rate_lock:
+        dq = _rate_buckets[key]
+        while dq and dq[0] < cutoff:
+            dq.popleft()
+        if len(dq) >= limit_per_min:
+            return False
+        dq.append(now)
+        return True
+
+
+@app.middleware("http")
+async def security_and_rate_limit_middleware(request: Request, call_next):
+    path = request.url.path
+    client_ip = request.client.host if request.client else "unknown"
+
+    if path.startswith("/api/"):
+        is_mempool = path.startswith("/api/v1/mempool/")
+        limit = MEMPOOL_RATE_LIMIT_RPM if is_mempool else RATE_LIMIT_REQUESTS_PER_MIN
+        bucket_key = f"{client_ip}:{'mp' if is_mempool else 'api'}"
+        if not _check_rate_limit(bucket_key, limit):
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded. Please wait before retrying."},
+            )
+
+    response = await call_next(request)
+
+    # Hardened HTTP security headers
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+    )
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "font-src 'self'; "
+        "connect-src 'self'; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "frame-ancestors 'none'; "
+        "form-action 'self'"
+    )
+    if path == "/" or path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    elif path.startswith("/static/vendor/"):
+        response.headers["Cache-Control"] = "public, max-age=86400"
+    elif path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate, max-age=0"
+
+    return response
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    logger.exception("Unhandled error on %s", request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An internal error occurred. Details have been logged server-side."},
+    )
+
+
+# Ensure folders exist
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
+
+# Mount static assets
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+# Include API routers
+app.include_router(wallets.router, prefix="/api/v1")
+app.include_router(transactions.router, prefix="/api/v1")
+app.include_router(investigation.router, prefix="/api/v1")
+app.include_router(ensemble.router, prefix="/api/v1")
+app.include_router(mempool.router, prefix="/api/v1")
+
+
+@app.get("/health")
+def health():
+    return {
+        "status": "healthy",
+        "service": "BitSentinel - Mempool Surveillance",
+        "description": "AI-Powered Monitoring & Analysis of Bitcoin Transaction (Mempool Surveillance)",
+        "version": "2.2.0",
+        "security_headers": True,
+    }
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    html_path = TEMPLATES_DIR / "index.html"
+    html = html_path.read_text(encoding="utf-8")
+    # Dynamic asset version token based on latest static file mtime so browsers never serve stale CSS/JS
+    asset_files = [
+        STATIC_DIR / "css" / "style.css",
+        STATIC_DIR / "js" / "graph.js",
+        STATIC_DIR / "js" / "app.js",
+    ]
+    version_tag = str(int(max((p.stat().st_mtime for p in asset_files if p.exists()), default=0)))
+    html = html.replace("__ASSET_V__", version_tag)
+    return HTMLResponse(content=html)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("backend.main:app", host="127.0.0.1", port=8000, reload=True)

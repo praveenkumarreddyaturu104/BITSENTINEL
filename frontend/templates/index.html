@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="AI-Powered Monitoring &amp; Analysis of Bitcoin Transaction (Mempool Surveillance)">
+  <title>BitSentinel · AI-Powered Monitoring &amp; Analysis of Bitcoin Transaction (Mempool Surveillance)</title>
+  <!-- Cache-busted locally vendored libraries (strict CSP script-src 'self' / offline-ready) -->
+  <link rel="stylesheet" href="/static/css/style.css?v=__ASSET_V__">
+  <script src="/static/vendor/chart.umd.min.js" defer></script>
+  <script src="/static/vendor/cytoscape.min.js" defer></script>
+</head>
+<body>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <!-- Left Navigation Sidebar -->
+  <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+    <div class="brand-header">
+      <div class="brand-logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          <path d="m9 12 2 2 4-4"></path>
+        </svg>
+      </div>
+      <div class="brand-copy">
+        <div class="brand-text-top">
+          <span>BITSENTINEL</span>
+          <span class="brand-badge">AI v2.2</span>
+        </div>
+        <div class="brand-sub">Mempool Surveillance</div>
+      </div>
+    </div>
+
+    <nav class="nav-scroll">
+      <div class="nav-group-label">Command &amp; Triage</div>
+      <ul class="nav-menu">
+        <li>
+          <button type="button" class="nav-item active" data-view="view-dashboard">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>
+              <span class="nav-label">1. Command Center</span>
+            </span>
+            <span class="nav-pill emerald">Live</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-item" data-view="view-risk-overview">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+              <span class="nav-label">2. Risk Overview</span>
+            </span>
+            <span class="nav-pill danger">Trends</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-item" data-view="view-alerts">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+              <span class="nav-label">3. Alerts Queue</span>
+            </span>
+            <span class="nav-pill danger" id="sidebar-alert-pill">37</span>
+          </button>
+        </li>
+      </ul>
+
+      <div class="nav-group-label">Investigation Story</div>
+      <ul class="nav-menu">
+        <li>
+          <button type="button" class="nav-item" data-view="view-search">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              <span class="nav-label">4. Wallet Search</span>
+            </span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-item" data-view="view-wallet-profile">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"></path><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"></path><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"></path></svg>
+              <span class="nav-label">5. Wallet Profile</span>
+            </span>
+            <span class="nav-pill warning" id="sidebar-wallet-pill">W-1042</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-item" data-view="view-activity">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+              <span class="nav-label">6. Tx Activity</span>
+            </span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-item" data-view="view-network-graph">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
+              <span class="nav-label">7. Network Graph</span>
+            </span>
+            <span class="nav-pill accent">Graph</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-item" data-view="view-suspicious-path">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="3" x2="6" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg>
+              <span class="nav-label">8. Suspicious Path</span>
+            </span>
+            <span class="nav-pill danger">Flow</span>
+          </button>
+        </li>
+      </ul>
+
+      <div class="nav-group-label">AI, XAI &amp; Dossier</div>
+      <ul class="nav-menu">
+        <li>
+          <button type="button" class="nav-item" data-view="view-ai-anomaly">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line></svg>
+              <span class="nav-label">9. AI / Anomaly</span>
+            </span>
+            <span class="nav-pill accent" id="sidebar-anomaly-pill">0.91</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-item" data-view="view-risk-engine">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M16.2 7.8l-2 6.3-6.4 2.1 2-6.3z"></path></svg>
+              <span class="nav-label">10. Risk Engine</span>
+            </span>
+            <span class="nav-pill danger" id="sidebar-risk-pill">87/100</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-item" data-view="view-why-flagged">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+              <span class="nav-label">11. Why Flagged?</span>
+            </span>
+            <span class="nav-pill accent">XAI</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-item" data-view="view-evidence-report">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+              <span class="nav-label">12. Evidence Report</span>
+            </span>
+            <span class="nav-pill">PDF</span>
+          </button>
+        </li>
+      </ul>
+
+      <div class="nav-group-label">Live Chain &amp; Real AI</div>
+      <ul class="nav-menu">
+        <li>
+          <button type="button" class="nav-item" data-view="view-live-mempool">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>
+              <span class="nav-label">Live Mempool API</span>
+            </span>
+            <span class="nav-pill emerald" id="sidebar-mempool-pill">Live</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-item" data-view="view-ai-lab">
+            <span class="nav-item-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a10 10 0 1 0 10 10H12V2z"></path><path d="M21.18 8.02c-1-2.3-2.85-4.17-5.16-5.18"></path></svg>
+              <span class="nav-label">AAI</span>
+            </span>
+            <span class="nav-pill indigo">82.9k</span>
+          </button>
+        </li>
+      </ul>
+    </nav>
+
+    <div class="sidebar-footer">
+      <span>BitSentinel · Mempool</span>
+      <span class="sidebar-footer-tag">● CSP Strict</span>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <div class="main-content">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button type="button" class="menu-toggle-btn" id="menu-toggle-btn" aria-label="Toggle sidebar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+        </button>
+        <div class="topbar-search">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          <input type="text" id="global-search-input" maxlength="80" autocomplete="off" spellcheck="false" placeholder="Search wallet (W-1042), Elliptic TX, or BTC txid/address…">
+          <span class="kbd-hint">Ctrl+K</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="status-pill-btn mempool-offline" id="topbar-mempool-btn" title="Open Live Mempool API monitor">
+          <span class="pulse-dot"></span>
+          <span id="topbar-mempool-text">Live Chain: Connecting…</span>
+        </button>
+
+        <button type="button" class="status-pill-btn security-pill" id="topbar-security-btn" title="Inspect platform security controls">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+          <span class="pill-hide-sm">Security</span>
+        </button>
+
+        <button type="button" class="status-pill-btn case-pill" id="topbar-case-btn" title="Jump to active wallet case">
+          <span class="pulse-dot"></span>
+          <span class="mono" id="active-case-badge">W-1042</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Judge-Facing Investigation Storytelling Stepper -->
+    <div class="story-bar" id="story-bar" aria-label="Investigation workflow stepper">
+      <div class="story-steps" id="story-steps"></div>
+      <div class="story-nav">
+        <button type="button" class="btn btn-outline btn-xs" id="story-prev-btn">← Prev</button>
+        <button type="button" class="btn btn-primary btn-xs" id="story-next-btn">Next →</button>
+      </div>
+    </div>
+
+    <!-- 1. COMMAND CENTER -->
+    <main id="view-dashboard" class="view-panel active">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">BitSentinel · Mempool Surveillance</div>
+          <h1 class="view-title">Bitcoin Transaction Monitoring</h1>
+          <p class="view-subtitle">AI-Powered Monitoring &amp; Analysis of Bitcoin Transaction (Mempool Surveillance).</p>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-outline" data-goto-view="view-ai-lab">AAI</button>
+          <button type="button" class="btn btn-outline" data-goto-view="view-live-mempool">Live Mempool</button>
+          <button type="button" class="btn btn-primary" data-goto-view="view-wallet-profile">Start W-1042 Story →</button>
+        </div>
+      </div>
+
+      <!-- Live Telemetry Strip -->
+      <div class="live-strip">
+        <div class="live-strip-item">
+          <span class="live-strip-label">Primary Live Provider (#1)</span>
+          <span class="live-strip-val text-emerald" id="dash-mp-provider">Connecting…</span>
+        </div>
+        <div class="live-strip-item">
+          <span class="live-strip-label">Latest BTC Block</span>
+          <span class="live-strip-val" id="dash-mp-height">—</span>
+        </div>
+        <div class="live-strip-item">
+          <span class="live-strip-label">Unconfirmed Mempool</span>
+          <span class="live-strip-val" id="dash-mp-count">—</span>
+        </div>
+        <div class="live-strip-item">
+          <span class="live-strip-label">Fastest Fee Rate</span>
+          <span class="live-strip-val" id="dash-mp-fee">—</span>
+        </div>
+        <div class="live-strip-item">
+          <span class="live-strip-label">Real AI Ensemble</span>
+          <span class="live-strip-val text-cyan" id="dash-ai-runtime">GraphSAGE + LSTM</span>
+        </div>
+      </div>
+
+      <!-- 7 KPI Cards -->
+      <div class="kpi-grid">
+        <div class="kpi-card accent-cyan">
+          <div class="kpi-label">Total Transactions</div>
+          <div class="kpi-value" id="kpi-total-tx">—</div>
+          <div class="kpi-sub pos">↑ 12.4% baseline</div>
+        </div>
+        <div class="kpi-card accent-indigo">
+          <div class="kpi-label">Active Wallets</div>
+          <div class="kpi-value" id="kpi-active-wallets">—</div>
+          <div class="kpi-sub pos">↑ 5.2% tracked</div>
+        </div>
+        <div class="kpi-card accent-crimson">
+          <div class="kpi-label">High-Risk Wallets</div>
+          <div class="kpi-value crimson" id="kpi-high-risk">—</div>
+          <div class="kpi-sub neg">Priority triage</div>
+        </div>
+        <div class="kpi-card accent-orange">
+          <div class="kpi-label">Active Alerts</div>
+          <div class="kpi-value orange" id="kpi-active-alerts">—</div>
+          <div class="kpi-sub neg">Needs review</div>
+        </div>
+        <div class="kpi-card accent-cyan">
+          <div class="kpi-label">Anomalies Flagged</div>
+          <div class="kpi-value cyan" id="kpi-anomalies">—</div>
+          <div class="kpi-sub">Multi-signal</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Avg Risk Score</div>
+          <div class="kpi-value" id="kpi-avg-risk">—</div>
+          <div class="kpi-sub">Elevated band</div>
+        </div>
+        <div class="kpi-card accent-emerald">
+          <div class="kpi-label">Transactions Today</div>
+          <div class="kpi-value" id="kpi-today-tx">—</div>
+          <div class="kpi-sub pos">↑ 14.8% volume</div>
+        </div>
+      </div>
+
+      <div class="grid-2-asym">
+        <div class="card">
+          <div class="card-title">
+            <span>Hourly Transaction Activity Trend</span>
+            <span class="card-title-meta">24-hour rolling replay volume</span>
+          </div>
+          <div class="chart-box"><canvas id="activity-trend-chart"></canvas></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Risk Distribution</span>
+            <span class="card-title-meta">Monitored entities</span>
+          </div>
+          <div class="chart-box"><canvas id="risk-donut-chart"></canvas></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Recent Priority Alerts</span>
+          <button type="button" class="link-btn" data-goto-view="view-alerts">Open full Alerts Queue →</button>
+        </div>
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr><th>Wallet</th><th>Risk</th><th>Status</th><th>Time</th></tr>
+            </thead>
+            <tbody id="dashboard-recent-alerts"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="advisory-banner">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+        <span><strong>Decision-Support Notice:</strong> Flags identify <em>investigative leads and risk signals</em> for human analysts — not proof of criminal activity.</span>
+      </div>
+    </main>
+
+    <!-- 2. RISK OVERVIEW -->
+    <main id="view-risk-overview" class="view-panel">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">Macro Risk Analytics</div>
+          <h1 class="view-title">Risk Overview</h1>
+          <p class="view-subtitle">7-day risk drift, behavioral drivers, and live database high-risk watchlist.</p>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Average Risk Score Trend (7 Days)</div>
+          <div class="chart-box"><canvas id="risk-trend-chart"></canvas></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Primary Behavioral Risk Drivers</div>
+          <div id="risk-drivers-list" class="mt-12"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Top High-Risk Wallets Monitored</span>
+          <span class="card-title-meta">Live SQLite query</span>
+        </div>
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr><th>Wallet</th><th>Risk Score</th><th>Severity</th><th>Outgoing / Fan-out</th><th>Age</th><th>Action</th></tr>
+            </thead>
+            <tbody id="risk-top-wallets-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+
+    <!-- 3. ALERTS QUEUE -->
+    <main id="view-alerts" class="view-panel">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">Stage 1 · Trigger</div>
+          <h1 class="view-title">Alerts Queue</h1>
+          <p class="view-subtitle">Filter, update triage status, and pivot into flagged wallets.</p>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-outline" id="btn-refresh-alerts">Refresh</button>
+          <button type="button" class="btn btn-primary" id="btn-export-alerts-csv">Export Safe CSV</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="filter-bar">
+          <button type="button" class="chip active" data-alert-sev="All">All</button>
+          <button type="button" class="chip" data-alert-sev="HIGH">High</button>
+          <button type="button" class="chip" data-alert-sev="MEDIUM">Medium</button>
+          <button type="button" class="chip" data-alert-sev="LOW">Low</button>
+          <select class="select" id="alert-status-filter" aria-label="Filter alerts by status">
+            <option value="All">All Statuses</option>
+            <option value="New">New</option>
+            <option value="Reviewing">Reviewing</option>
+            <option value="Investigating">Investigating</option>
+            <option value="Resolved">Resolved</option>
+          </select>
+          <input type="text" class="input" id="alert-text-filter" placeholder="Filter by wallet or reason…">
+        </div>
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr><th>Alert ID</th><th>Wallet ID</th><th>Risk</th><th>Anomaly</th><th>Trigger Reason</th><th>Time</th><th>Status</th><th>Action</th></tr>
+            </thead>
+            <tbody id="full-alerts-table"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+
+    <!-- 4. WALLET SEARCH -->
+    <main id="view-search" class="view-panel">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">Entity Lookup</div>
+          <h1 class="view-title">Wallet Search &amp; Quick Profile</h1>
+          <p class="view-subtitle">Lookup case wallets or choose a quick-pick target below.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="flex-gap mb-12">
+          <input type="text" id="search-box-input" class="input mono search-grow" value="W-1042" maxlength="64" placeholder="Enter wallet ID (e.g. W-1042)">
+          <button type="button" class="btn btn-primary" id="btn-search-wallet">Search Wallet</button>
+        </div>
+        <div class="flex-gap">
+          <span class="text-muted">Quick Cases:</span>
+          <button type="button" class="chip" data-pick-wallet="W-1042">W-1042 (87)</button>
+          <button type="button" class="chip" data-pick-wallet="W-981">W-981 (73)</button>
+          <button type="button" class="chip" data-pick-wallet="W-873">W-873 (62)</button>
+          <button type="button" class="chip" data-pick-wallet="W-567">W-567 (54)</button>
+          <button type="button" class="chip" data-pick-wallet="W-521">W-521 (48)</button>
+          <button type="button" class="chip" data-pick-wallet="W-310">W-310 (38)</button>
+        </div>
+      </div>
+
+      <div class="card" id="search-result-card">
+        <div class="empty-state">Select or search a wallet to load its quick forensic summary.</div>
+      </div>
+    </main>
+
+    <!-- 5. WALLET PROFILE -->
+    <main id="view-wallet-profile" class="view-panel">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">Stage 2 · Context</div>
+          <h1 class="view-title">Wallet Profile: <span id="prof-wallet-id" class="mono text-cyan">W-1042</span></h1>
+          <p class="view-subtitle">Historical volume, counterparty dispersion, and multi-dimensional signal profile.</p>
+        </div>
+        <div class="header-actions">
+          <span id="prof-risk-badge" class="badge high">HIGH RISK</span>
+          <button type="button" class="btn btn-outline" data-goto-view="view-network-graph">Open Graph</button>
+          <button type="button" class="btn btn-primary" data-goto-view="view-suspicious-path">Follow the Money</button>
+        </div>
+      </div>
+
+      <div class="grid-2-asym">
+        <div class="card">
+          <div class="card-title">Forensic Statistics</div>
+          <div class="stat-grid">
+            <div class="stat-tile"><span class="stat-tile-label">Wallet Age</span><span class="stat-tile-val" id="prof-stat-age">—</span></div>
+            <div class="stat-tile"><span class="stat-tile-label">Avg Tx Value</span><span class="stat-tile-val" id="prof-stat-avg-val">—</span></div>
+            <div class="stat-tile"><span class="stat-tile-label">Total Received</span><span class="stat-tile-val" id="prof-stat-received">—</span></div>
+            <div class="stat-tile"><span class="stat-tile-label">Total Sent</span><span class="stat-tile-val" id="prof-stat-sent">—</span></div>
+            <div class="stat-tile"><span class="stat-tile-label">Incoming Transfers</span><span class="stat-tile-val" id="prof-stat-in-count">—</span></div>
+            <div class="stat-tile"><span class="stat-tile-label">Outgoing Transfers</span><span class="stat-tile-val crimson" id="prof-stat-out-count">—</span></div>
+            <div class="stat-tile"><span class="stat-tile-label">Connected Entities</span><span class="stat-tile-val" id="prof-stat-entities">—</span></div>
+            <div class="stat-tile"><span class="stat-tile-label">Graph Degree</span><span class="stat-tile-val" id="prof-stat-degree">—</span></div>
+            <div class="stat-tile"><span class="stat-tile-label">Fan-in</span><span class="stat-tile-val" id="prof-stat-fan-in">—</span></div>
+            <div class="stat-tile"><span class="stat-tile-label">Fan-out</span><span class="stat-tile-val orange" id="prof-stat-fan-out">—</span></div>
+          </div>
+          <div class="flex-gap mt-12" id="prof-tags-row"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Composite Risk Gauge</div>
+          <div class="gauge-wrap">
+            <div class="gauge-center-wrap">
+              <svg class="gauge-svg" width="160" height="160" viewBox="0 0 180 180" aria-hidden="true">
+                <circle class="gauge-track" cx="90" cy="90" r="74"></circle>
+                <circle class="gauge-arc" id="prof-gauge-arc" cx="90" cy="90" r="74" stroke-dasharray="464.96" stroke-dashoffset="464.96"></circle>
+              </svg>
+              <div class="gauge-overlay">
+                <div class="gauge-number" id="prof-risk-score-num">87</div>
+                <div class="gauge-unit">/ 100 Risk</div>
+              </div>
+            </div>
+          </div>
+          <div class="chart-box-sm"><canvas id="profile-radar-chart"></canvas></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- 6. TRANSACTION ACTIVITY -->
+    <main id="view-activity" class="view-panel">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">Stage 2 · Temporal Behavior</div>
+          <h1 class="view-title">Transaction Activity</h1>
+          <p class="view-subtitle">Chronological ledger flow, incoming/outgoing asymmetry, and fee signals.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Incoming vs Outgoing Flow Breakdown</span>
+          <span class="card-title-meta" id="activity-summary-meta">Loaded transfers</span>
+        </div>
+        <div class="chart-box-sm"><canvas id="activity-direction-chart"></canvas></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Ledger Transfer Records</span>
+          <div class="flex-gap">
+            <button type="button" class="chip active" data-tx-dir="all">All</button>
+            <button type="button" class="chip" data-tx-dir="Outgoing">Outgoing</button>
+            <button type="button" class="chip" data-tx-dir="Incoming">Incoming</button>
+          </div>
+        </div>
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr><th>Tx ID</th><th>Date &amp; Time (24h)</th><th>Amount (BTC)</th><th>Fee (BTC)</th><th>In / Out</th><th>Counterparty</th><th>Direction</th></tr>
+            </thead>
+            <tbody id="activity-tx-table"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+
+    <!-- 7. NETWORK GRAPH -->
+    <main id="view-network-graph" class="view-panel">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">Stage 3 · Relationships</div>
+          <h1 class="view-title">Transaction Network Graph</h1>
+          <p class="view-subtitle">Interactive Cytoscape.js ego-graph with 1-hop / 2-hop expansion and node pivoting.</p>
+        </div>
+        <span class="badge info mono" id="graph-stats-pill">Loading…</span>
+      </div>
+
+      <div class="cy-shell">
+        <div class="cy-canvas" id="cy-canvas-main"></div>
+        <div class="graph-controls">
+          <button type="button" class="btn btn-outline btn-xs active" id="btn-hop-1" data-graph-hops="1">1-Hop</button>
+          <button type="button" class="btn btn-outline btn-xs" id="btn-hop-2" data-graph-hops="2">2-Hop</button>
+          <button type="button" class="btn btn-outline btn-xs" data-graph-layout="concentric">Concentric</button>
+          <button type="button" class="btn btn-outline btn-xs" data-graph-layout="cose">Force</button>
+          <button type="button" class="btn btn-outline btn-xs" data-graph-layout="circle">Circle</button>
+          <button type="button" class="btn btn-outline btn-xs" id="btn-graph-fit">Fit View</button>
+        </div>
+        <div class="graph-legend">
+          <div class="legend-item"><span class="legend-color dot-target"></span> Target</div>
+          <div class="legend-item"><span class="legend-color dot-high"></span> High</div>
+          <div class="legend-item"><span class="legend-color dot-med"></span> Medium</div>
+          <div class="legend-item"><span class="legend-color dot-low"></span> Normal</div>
+          <div class="legend-item"><span class="legend-dash">--▸</span> Suspicious</div>
+        </div>
+      </div>
+
+      <div class="card mt-14">
+        <div class="card-title">Selected Node Inspector</div>
+        <div id="node-inspector" class="text-secondary">Click any wallet node above to inspect its risk score, degree, and pivot target.</div>
+      </div>
+    </main>
+
+    <!-- 8. SUSPICIOUS PATH -->
+    <main id="view-suspicious-path" class="view-panel">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">Stage 3 · Follow the Money</div>
+          <h1 class="view-title">Suspicious Path Tracing</h1>
+          <p class="view-subtitle">Dynamic multi-hop fund dispersion chain traced from the transaction graph.</p>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card accent-crimson"><div class="kpi-label">Origin Wallet</div><div class="kpi-value crimson" id="path-target-wallet">—</div></div>
+        <div class="kpi-card accent-cyan"><div class="kpi-label">Total Path Value</div><div class="kpi-value" id="path-total-amt">—</div></div>
+        <div class="kpi-card"><div class="kpi-label">Transactions Traced</div><div class="kpi-value" id="path-tx-count">—</div></div>
+        <div class="kpi-card"><div class="kpi-label">Time Elapsed</div><div class="kpi-value" id="path-time-elapsed">—</div></div>
+        <div class="kpi-card accent-orange"><div class="kpi-label">Risk Propagation</div><div class="kpi-value orange" id="path-propagation">—</div></div>
+      </div>
+
+      <div class="path-timeline" id="path-chain-visual"></div>
+
+      <div class="card">
+        <div class="card-title">Hop-by-Hop Forensic Ledger Trail</div>
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr><th>Step</th><th>From → To Hop</th><th>Amount (BTC)</th><th>Timestamp</th><th>Hop Risk</th></tr>
+            </thead>
+            <tbody id="path-steps-table"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+
+    <!-- 9. AI / ANOMALY -->
+    <main id="view-ai-anomaly" class="view-panel">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">Stage 4 · Detection</div>
+          <h1 class="view-title">AI / Anomaly Analysis</h1>
+          <p class="view-subtitle">Target anomaly index plus verified metrics from your Elliptic GraphSAGE + LSTM + Fusion ensemble.</p>
+        </div>
+        <button type="button" class="btn btn-indigo" data-goto-view="view-ai-lab">Explore 82,965 Real TXs →</button>
+      </div>
+
+      <div class="grid-2-asym">
+        <div class="card">
+          <div class="card-title">Top Feature Contributions (Case Target)</div>
+          <div id="ai-feature-bars" class="mt-12"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Target Anomaly Index</div>
+          <div class="gauge-wrap">
+            <div class="gauge-center-wrap">
+              <svg class="gauge-svg" width="160" height="160" viewBox="0 0 180 180" aria-hidden="true">
+                <circle class="gauge-track" cx="90" cy="90" r="74"></circle>
+                <circle class="gauge-arc" id="ai-gauge-arc" cx="90" cy="90" r="74" stroke-dasharray="464.96" stroke-dashoffset="464.96"></circle>
+              </svg>
+              <div class="gauge-overlay">
+                <div class="gauge-number" id="ai-anomaly-score-display">0.91</div>
+                <div class="gauge-unit">Anomaly</div>
+              </div>
+            </div>
+            <span class="badge critical mt-12" id="ai-anomaly-badge">Highly Anomalous</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Uploaded Model Ensemble Benchmark (Elliptic Val &amp; Test)</span>
+          <span class="card-title-meta">models/ensemble/metrics.json</span>
+        </div>
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr><th>Model</th><th>Val ROC</th><th>Val PR</th><th>Test ROC</th><th>Test PR</th><th>Recall</th><th>Precision</th><th>F1</th><th>FPR</th></tr>
+            </thead>
+            <tbody id="ai-model-metrics-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+
+    <!-- 10. RISK ENGINE -->
+    <main id="view-risk-engine" class="view-panel">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">Stage 5 · Judgment</div>
+          <h1 class="view-title">Risk Engine Breakdown</h1>
+          <p class="view-subtitle">Transparent weighted risk score combining ML, graph topology, transaction behavior, and temporal bursts.</p>
+        </div>
+      </div>
+
+      <div class="grid-2-asym">
+        <div class="card">
+          <div class="card-title">Signal Sub-Scores &amp; Formula Weights</div>
+          <div id="risk-composition-bars" class="mt-12"></div>
+          <div class="chart-box-sm mt-14"><canvas id="risk-composition-chart"></canvas></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Composite Risk Score</div>
+          <div class="gauge-wrap">
+            <div class="gauge-center-wrap">
+              <svg class="gauge-svg" width="160" height="160" viewBox="0 0 180 180" aria-hidden="true">
+                <circle class="gauge-track" cx="90" cy="90" r="74"></circle>
+                <circle class="gauge-arc" id="risk-engine-gauge-arc" cx="90" cy="90" r="74" stroke-dasharray="464.96" stroke-dashoffset="464.96"></circle>
+              </svg>
+              <div class="gauge-overlay">
+                <div class="gauge-number" id="risk-engine-total-score">87</div>
+                <div class="gauge-unit">/ 100 Score</div>
+              </div>
+            </div>
+            <span class="badge high mt-12" id="risk-engine-level-badge">HIGH RISK</span>
+          </div>
+          <div class="advisory-banner mt-14">
+            <span class="mono">Risk = 0.30·ML + 0.25·Graph + 0.25·Tx + 0.20·Temp</span>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- 11. WHY FLAGGED (XAI) -->
+    <main id="view-why-flagged" class="view-panel">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">Stage 6 · Explanation</div>
+          <h1 class="view-title">Why Was This Wallet Flagged?</h1>
+          <p class="view-subtitle">Human-readable forensic reason codes linked directly to supporting ledger evidence.</p>
+        </div>
+      </div>
+      <div class="reason-card-grid" id="why-flagged-cards"></div>
+    </main>
+
+    <!-- 12. EVIDENCE & REPORT -->
+    <main id="view-evidence-report" class="view-panel">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">Stage 7 · Evidence</div>
+          <h1 class="view-title">Evidence &amp; Investigation Report</h1>
+          <p class="view-subtitle">Printable decision-support dossier with formula-safe CSV and JSON exports.</p>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-primary" id="btn-print-report">Print / Save PDF</button>
+          <button type="button" class="btn btn-outline" id="btn-export-json">Download JSON</button>
+          <button type="button" class="btn btn-outline" id="btn-export-csv">Download Safe CSV</button>
+        </div>
+      </div>
+
+      <div class="report-paper">
+        <div class="report-header">
+          <div>
+            <h1>AI-POWERED MONITORING &amp; ANALYSIS OF BITCOIN TRANSACTION</h1>
+            <p>Mempool Surveillance · BitSentinel Investigative Intelligence Platform</p>
+          </div>
+          <div class="align-right">
+            <div class="report-case-id">CASE: <span id="rep-target-id">W-1042</span></div>
+            <p>Decision-Support Investigative Brief</p>
+          </div>
+        </div>
+
+        <div class="report-meta-grid">
+          <div>Composite Risk Score: <strong id="rep-risk-score">—</strong> / 100</div>
+          <div>ML Anomaly Score: <strong id="rep-anomaly-score">—</strong></div>
+          <div>Transactions Reviewed: <strong id="rep-tx-reviewed">—</strong></div>
+          <div>Connected Entities: <strong id="rep-conn-entities">—</strong></div>
+          <div>Case Status: <strong id="rep-case-status">—</strong></div>
+          <div>Compiled Date: <strong id="rep-compiled-date">—</strong></div>
+        </div>
+
+        <h3 class="report-section-title">Evidence Breakdown by Category</h3>
+        <div class="report-cat-grid" id="rep-categories-grid"></div>
+
+        <h3 class="report-section-title">Primary Investigative Reason Codes</h3>
+        <ul class="report-list" id="rep-reasons-summary"></ul>
+
+        <h3 class="report-section-title">Sample Flagged Transactions</h3>
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr><th>Tx ID</th><th>Date &amp; Time (24h)</th><th>Amount (BTC)</th><th>Direction</th></tr>
+            </thead>
+            <tbody id="rep-suspicious-txs"></tbody>
+          </table>
+        </div>
+
+        <div class="report-footer">
+          <span>Generated by BitSentinel AI Engine (Investigative Leads — Not Proof of Guilt)</span>
+          <span>Sign-off: Lead Forensic Examiner</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- 13. LIVE MEMPOOL API -->
+    <main id="view-live-mempool" class="view-panel">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">Live Mainnet Telemetry</div>
+          <h1 class="view-title">Bitcoin Mempool API Monitor</h1>
+          <p class="view-subtitle">Failover priority: #1 mempool.emzy.de → #2 blockstream.info → #3 mempool.space (SSRF-hardened).</p>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-primary" id="btn-refresh-mempool">Refresh Live Feed</button>
+        </div>
+      </div>
+
+      <div class="provider-grid" id="mempool-providers-grid"></div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card accent-emerald"><div class="kpi-label">Tip Block Height</div><div class="kpi-value emerald" id="mp-tip-height">—</div><div class="kpi-sub" id="mp-active-provider">Provider: —</div></div>
+        <div class="kpi-card accent-cyan"><div class="kpi-label">Unconfirmed TXs</div><div class="kpi-value" id="mp-tx-count">—</div><div class="kpi-sub">Waiting in pool</div></div>
+        <div class="kpi-card accent-indigo"><div class="kpi-label">Mempool Size</div><div class="kpi-value" id="mp-vsize-mb">—</div><div class="kpi-sub">Virtual MB</div></div>
+        <div class="kpi-card accent-orange"><div class="kpi-label">Fastest Fee</div><div class="kpi-value orange" id="mp-fee-fast">—</div><div class="kpi-sub" id="mp-fee-other">30m / 1h: —</div></div>
+        <div class="kpi-card"><div class="kpi-label">Pending Fees</div><div class="kpi-value" id="mp-total-fee">—</div><div class="kpi-sub">BTC in pool</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Live Mainnet TXID / Address Inspector &amp; Paginated History</div>
+        <div class="flex-gap mb-12">
+          <input type="text" id="mempool-lookup-input" class="input mono search-grow" maxlength="75" placeholder="Paste 64-char BTC txid or address (bc1… / 1… / 3…)">
+          <button type="button" class="btn btn-primary" id="btn-mempool-lookup">Inspect Live</button>
+          <button type="button" class="btn btn-outline" id="btn-mempool-history">Fetch History (2 pages)</button>
+        </div>
+        <div id="mempool-lookup-result" class="text-secondary">
+          Click any live transaction below, or paste a Bitcoin txid/address to inspect inputs, outputs, fan-out, and paginated history.
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Recent Confirmed Blocks</div>
+        <div class="blocks-strip" id="mempool-blocks-strip"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Live Unconfirmed Transactions (Heuristic Scored)</div>
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr><th>TXID</th><th>Date &amp; Time (24h)</th><th>Value (BTC)</th><th>Fee Rate</th><th>vSize</th><th>Score</th><th>Signals</th><th>Action</th></tr>
+            </thead>
+            <tbody id="mempool-recent-table"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+
+    <!-- 14. AAI (ADVANCED AI MODEL LAB) -->
+    <main id="view-ai-lab" class="view-panel">
+      <div class="view-header">
+        <div>
+          <div class="view-eyebrow">Advanced AI Model Lab · Restricted Governance</div>
+          <h1 class="view-title">AAI</h1>
+          <p class="view-subtitle">Pure-NumPy live GraphSAGE &amp; IForest v2 inference over 82,965 transactions &amp; 94,132 edges (discrete 2-week anonymized steps T-30 to T-49).</p>
+        </div>
+        <span class="badge low mono" id="lab-parity-badge">Loading ensemble…</span>
+      </div>
+
+      <div class="advisory-banner warning">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+        <span id="lab-iforest-text">Auditing uploaded model ensemble diagnostics…</span>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card accent-cyan"><div class="kpi-label">Replay Nodes</div><div class="kpi-value" id="lab-nodes">—</div><div class="kpi-sub">Steps 30–49</div></div>
+        <div class="kpi-card accent-indigo"><div class="kpi-label">Graph Edges</div><div class="kpi-value" id="lab-edges">—</div><div class="kpi-sub">Payment links</div></div>
+        <div class="kpi-card accent-crimson"><div class="kpi-label">Known Illicit</div><div class="kpi-value crimson" id="lab-illicit">—</div><div class="kpi-sub">Ground truth</div></div>
+        <div class="kpi-card accent-emerald"><div class="kpi-label">Fused Val ROC</div><div class="kpi-value emerald" id="lab-val-roc">—</div><div class="kpi-sub" id="lab-val-pr">PR-AUC: —</div></div>
+        <div class="kpi-card accent-orange"><div class="kpi-label">Fused Test ROC</div><div class="kpi-value orange" id="lab-test-roc">—</div><div class="kpi-sub" id="lab-test-pr">PR-AUC: —</div></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title"><span>Training Convergence (Val PR-AUC)</span><span class="card-title-meta">SAGE 205 ep · LSTM 24 ep</span></div>
+          <div class="chart-box"><canvas id="lab-history-chart"></canvas></div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>Per-Step Test Drift (Steps 35–49)</span><span class="card-title-meta">Temporal generalization</span></div>
+          <div class="chart-box"><canvas id="lab-perstep-chart"></canvas></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Fusion Meta-Learner Weights (Balanced Logistic Regression)</span>
+          <span class="card-title-meta mono" id="lab-thresholds-meta">Thresholds: —</span>
+        </div>
+        <div id="lab-fusion-bars"></div>
+      </div>
+
+      <!-- RBAC Model Governance & Update Access (ML / XML Engineers Only) -->
+      <div class="card">
+        <div class="card-title">
+          <span>Model Governance &amp; Update Access</span>
+          <span class="badge critical" id="rbac-status-badge">Locked · ML / XML Engineers Only</span>
+        </div>
+        <div class="grid-2">
+          <div>
+            <div id="rbac-auth-box">
+              <p class="text-secondary mb-12">Only authenticated <strong>ML Engineers</strong> or <strong>XML / XAI Engineers</strong> can update detection thresholds or retrain Isolation Forest v2. Analysts remain read-only.</p>
+              <div class="flex-gap mb-12">
+                <input type="text" id="rbac-username" class="input mono" maxlength="64" autocomplete="username" placeholder="Username (ml_lead / xml_lead)">
+                <input type="password" id="rbac-password" class="input" maxlength="128" autocomplete="current-password" placeholder="Password">
+                <button type="button" class="btn btn-primary" id="btn-rbac-login">Sign In</button>
+              </div>
+              <div class="text-muted" id="rbac-helper-note">Bootstrap credentials stored locally in data/demo_credentials.local.txt (or env vars AAI_ML_PASSWORD / AAI_XML_PASSWORD).</div>
+            </div>
+            <div id="rbac-session-box" hidden>
+              <div class="flex-gap mb-12">
+                <span class="badge info mono" id="rbac-session-user">—</span>
+                <button type="button" class="btn btn-outline btn-sm" id="btn-rbac-logout">Sign Out</button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="stat-tile mb-12">
+              <span class="stat-tile-label">Update Detection Thresholds (0.01 – 0.99)</span>
+              <div class="flex-gap mt-12">
+                <label class="text-muted">Medium
+                  <input type="number" id="rbac-thr-medium" class="input mono" step="0.01" min="0.01" max="0.98" value="0.07" disabled>
+                </label>
+                <label class="text-muted">High
+                  <input type="number" id="rbac-thr-high" class="input mono" step="0.01" min="0.02" max="0.99" value="0.32" disabled>
+                </label>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-rbac-save-thr" disabled>Save Thresholds</button>
+              </div>
+            </div>
+            <div class="flex-gap">
+              <button type="button" class="btn btn-indigo btn-sm" id="btn-rbac-retrain" disabled>Retrain Isolation Forest v2</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-rbac-refresh-audit">Refresh Audit Log</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-container mt-14">
+          <table class="data-table">
+            <thead>
+              <tr><th>Date &amp; Time (24h)</th><th>Actor</th><th>Role</th><th>Action</th><th>Outcome</th><th>Details</th></tr>
+            </thead>
+            <tbody id="rbac-audit-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid-2-asym">
+        <div class="card">
+          <div class="card-title">
+            <span>Top Risky Real Elliptic TXs</span>
+            <div class="flex-gap">
+              <select class="select" id="lab-step-filter" aria-label="Filter by time step">
+                <option value="">All Steps</option>
+              </select>
+              <select class="select" id="lab-label-filter" aria-label="Filter by label">
+                <option value="all">All Labels</option>
+                <option value="illicit">Illicit</option>
+                <option value="licit">Licit</option>
+                <option value="unknown">Unknown</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-container">
+            <table class="data-table">
+              <thead>
+                <tr><th>Elliptic TX ID</th><th>Step</th><th>Risk</th><th>SAGE Prob</th><th>Deg (In/Out)</th><th>Label</th><th>Action</th></tr>
+              </thead>
+              <tbody id="lab-top-tx-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>TX Ego-Graph &amp; Z-Scores</span>
+            <span class="card-title-meta mono" id="lab-selected-txid">Select a TX</span>
+          </div>
+          <div class="cy-shell cy-shell-sm">
+            <div class="cy-canvas" id="cy-canvas-elliptic"></div>
+          </div>
+          <div id="lab-tx-features" class="mt-12 text-secondary">
+            Click <strong>Inspect</strong> on any transaction to render its real GraphSAGE ego-graph and top anomalous features.
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Security Posture Modal (hidden attribute guarantees invisible even before CSS loads) -->
+  <div class="modal-overlay" id="security-modal" hidden role="dialog" aria-modal="true" aria-labelledby="security-modal-title">
+    <div class="modal-box">
+      <div class="card-title">
+        <span id="security-modal-title">Platform Security Posture</span>
+        <button type="button" class="btn btn-outline btn-xs" id="btn-close-security-modal">Close</button>
+      </div>
+      <div id="security-checklist"></div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script src="/static/js/graph.js?v=__ASSET_V__" defer></script>
+  <script src="/static/js/app.js?v=__ASSET_V__" defer></script>
+</body>
+</html>

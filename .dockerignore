@@ -1,0 +1,17 @@
+# Never copy local secrets or runtime auth files into Docker images
+data/demo_credentials.local.txt
+data/auth_users.json
+data/bitcoin.db
+.env
+*.env
+
+# Unneeded dev/cache files
+.git/
+__pycache__/
+*.py[cod]
+tests/
+presentation/
+.venv/
+venv/
+.vscode/
+.idea/

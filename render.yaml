@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: bitsentinel-mempool
+    runtime: docker
+    plan: free
+    dockerfilePath: ./docker/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: AVL_ALLOWED_ORIGINS
+        sync: false
+      - key: AAI_ML_PASSWORD
+        sync: false
+      - key: AAI_XML_PASSWORD
+        sync: false
+      - key: AAI_ANALYST_PASSWORD
+        sync: false

@@ -1,0 +1,34 @@
+{
+  "split": {
+    "train_end": 29,
+    "val_end": 34,
+    "test_end": 49
+  },
+  "n_features": 165,
+  "seq_len": 5,
+  "sage": {
+    "in_dim": 165,
+    "hid": 128,
+    "layers": 2,
+    "dropout": 0.3
+  },
+  "lstm": {
+    "in_dim": 94,
+    "hid": 128,
+    "layers": 2,
+    "dropout": 0.3
+  },
+  "thr_high": 0.3190106451511383,
+  "thr_medium": 0.07141756266355515,
+  "det_thr": {
+    "graphsage": 0.12110640853643417,
+    "lstm": 0.855726420879364,
+    "isolation_forest": 0.975950300693512
+  },
+  "signals": [
+    "graphsage",
+    "lstm",
+    "isolation_forest"
+  ],
+  "torch": "2.11.0+cu130"
+}
