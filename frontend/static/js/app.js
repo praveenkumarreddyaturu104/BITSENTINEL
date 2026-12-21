@@ -118,8 +118,8 @@ function sanitizeFilename(name) {
 
 function csvCell(value) {
   let s = value === null || value === undefined ? "" : String(value);
-  // Prevent CSV / spreadsheet formula injection
-  if (/^[=+\-@\t\r]/.test(s)) {
+  // Prevent CSV / spreadsheet formula injection (including leading-space bypasses)
+  if (/^\s*[=+\-@\t\r]/.test(s)) {
     s = "'" + s;
   }
   if (/[",\n\r]/.test(s)) {
@@ -312,6 +312,7 @@ function wireUIEvents() {
     } else if (e.key === "Escape") {
       closeSecurityModal();
       closeAuthModal();
+      closeFeedbackModal();
     }
   });
 
@@ -353,6 +354,19 @@ function wireUIEvents() {
   if (alertsRetryBtn) alertsRetryBtn.addEventListener("click", loadAlerts);
   const mpRetryBtn = document.getElementById("btn-mempool-retry");
   if (mpRetryBtn) mpRetryBtn.addEventListener("click", () => { loadMempoolOverview(false); probeMempoolProviders(); });
+
+  const closeFbBtn = document.getElementById("btn-close-feedback-modal");
+  if (closeFbBtn) closeFbBtn.addEventListener("click", closeFeedbackModal);
+  const cancelFbBtn = document.getElementById("btn-cancel-feedback-modal");
+  if (cancelFbBtn) cancelFbBtn.addEventListener("click", closeFeedbackModal);
+  const saveFbBtn = document.getElementById("btn-save-feedback-modal");
+  if (saveFbBtn) saveFbBtn.addEventListener("click", saveFeedbackModal);
+  const fbModal = document.getElementById("feedback-modal");
+  if (fbModal) {
+    fbModal.addEventListener("click", (e) => {
+      if (e.target === fbModal) closeFeedbackModal();
+    });
+  }
 
   const closeSecBtn = document.getElementById("btn-close-security-modal");
   if (closeSecBtn) closeSecBtn.addEventListener("click", closeSecurityModal);
@@ -803,11 +817,29 @@ function renderAlertsTables() {
       "aria-label": `Feedback for ${a.alert_id}`,
       title: canEditAlerts ? "Classify alert outcome" : "Sign in to submit analyst feedback",
       style: { padding: "4px 8px", fontSize: "0.75rem" },
-      onChange: (e) => submitAlertFeedback(a.alert_id, e.target.value),
+      onChange: (e) => submitAlertFeedback(a.alert_id, e.target.value, a.feedback_note || ""),
     }, feedbackLabels.map(([val, lbl]) =>
       el("option", { value: val, textContent: lbl, selected: currentFb === val })
     ));
     fbSel.disabled = !canEditAlerts;
+
+    const noteBtn = el("button", {
+      type: "button",
+      className: "btn btn-outline btn-xs",
+      title: a.feedback_note ? `Note: ${a.feedback_note}` : "Add/edit analyst feedback note",
+      textContent: a.feedback_note ? "Edit Note" : "Note",
+      onClick: () => openFeedbackModal(a),
+    });
+    noteBtn.disabled = !canEditAlerts;
+
+    const fbMeta = (a.updated_by || a.feedback_note)
+      ? el("div", {
+          className: "text-muted mono",
+          style: { fontSize: "0.66rem", marginTop: "3px" },
+          title: a.feedback_note || "",
+          textContent: [a.updated_by ? `${a.updated_by}` : "", a.updated_at_24h || ""].filter(Boolean).join(" · "),
+        })
+      : null;
 
     fullBody.appendChild(
       el("tr", {}, [
@@ -818,11 +850,43 @@ function renderAlertsTables() {
         el("td", { className: "cell-truncate", title: a.reason, textContent: a.reason }),
         el("td", { className: "mono text-muted", textContent: a.timestamp }),
         el("td", {}, sel),
-        el("td", {}, fbSel),
+        el("td", {}, [el("div", { className: "flex-gap", style: { flexWrap: "nowrap" } }, [fbSel, noteBtn]), fbMeta]),
         el("td", {}, el("button", { type: "button", className: "btn btn-outline btn-sm", textContent: "Inspect", onClick: () => { loadTargetWallet(a.wallet_id); switchView("view-wallet-profile"); } })),
       ])
     );
   });
+}
+
+let activeFeedbackAlertId = null;
+
+function openFeedbackModal(alertObj) {
+  const modal = document.getElementById("feedback-modal");
+  if (!modal || !alertObj) return;
+  activeFeedbackAlertId = alertObj.alert_id;
+  setText("feedback-modal-title", `Feedback · ${alertObj.alert_id} (${alertObj.wallet_id})`);
+  const sel = document.getElementById("feedback-modal-select");
+  const note = document.getElementById("feedback-modal-note");
+  if (sel) sel.value = alertObj.feedback || "pending";
+  if (note) note.value = alertObj.feedback_note || "";
+  modal.hidden = false;
+  modal.classList.add("open");
+}
+
+function closeFeedbackModal() {
+  const modal = document.getElementById("feedback-modal");
+  if (modal) {
+    modal.classList.remove("open");
+    modal.hidden = true;
+  }
+  activeFeedbackAlertId = null;
+}
+
+async function saveFeedbackModal() {
+  if (!activeFeedbackAlertId) return;
+  const sel = document.getElementById("feedback-modal-select");
+  const note = document.getElementById("feedback-modal-note");
+  const ok = await submitAlertFeedback(activeFeedbackAlertId, sel ? sel.value : "pending", note ? note.value.trim() : "");
+  if (ok) closeFeedbackModal();
 }
 
 async function updateAlertStatus(alertId, newStatus) {
@@ -847,25 +911,27 @@ async function updateAlertStatus(alertId, newStatus) {
   }
 }
 
-async function submitAlertFeedback(alertId, feedback) {
+async function submitAlertFeedback(alertId, feedback, note = "") {
   if (!authToken) {
     showToast("Sign in to submit alert feedback.", "error");
     openAuthModal();
     renderAlertsTables();
-    return;
+    return false;
   }
   try {
     await apiFetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/feedback`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ feedback, note: "" }),
+      body: JSON.stringify({ feedback, note: String(note || "").slice(0, 240) }),
     });
     showToast(`Feedback recorded for ${alertId}: ${feedback.replace("_", " ")}`, "success");
     await loadAlerts();
     if (authSession?.can_view_audit) loadModelAuditLog();
+    return true;
   } catch (err) {
     showToast(`Feedback failed: ${err.message}`, "error");
     renderAlertsTables();
+    return false;
   }
 }
 
@@ -1280,6 +1346,14 @@ async function loadEvidenceReport(walletId) {
     setText("rep-conn-entities", r.evidence_summary.connected_entities);
     setText("rep-case-status", r.evidence_summary.case_status || "Active");
     setText("rep-compiled-date", r.evidence_summary.date_compiled || "—");
+    setText("rep-schema-version", r.schema_version || "2.3.0");
+    setText("rep-exported-at", r.exported_at_24h || now24hLocal());
+    setText("rep-provenance-label", r.data_provenance || "synthetic_demo_case");
+    if (r.disclaimer) setText("rep-disclaimer-text", r.disclaimer);
+    const primaryPath = (r.connected_paths && r.connected_paths[0] && Array.isArray(r.connected_paths[0].path))
+      ? `${r.connected_paths[0].path.join(" → ")} (${Number(r.connected_paths[0].total_amount_btc || 0).toFixed(2)} BTC · Risk: ${r.connected_paths[0].risk_propagation || "—"})`
+      : "No downstream suspicious path recorded.";
+    setText("rep-path-summary", primaryPath);
 
     const catGrid = document.getElementById("rep-categories-grid");
     if (catGrid) {
@@ -1340,20 +1414,23 @@ async function exportReportJSON() {
 async function exportReportCSV() {
   const id = window.currentTargetWallet || "W-1042";
   try {
-    const txs = await apiFetch(`/api/v1/wallet/${encodeURIComponent(id)}/transactions?limit=100`);
-    const header = ["tx_id", "timestamp", "amount_btc", "fee_btc", "inputs", "outputs", "direction", "counterparty"].join(",");
-    const lines = txs.map((t) =>
-      [t.tx_id, t.timestamp, t.amount_btc, t.fee_btc, t.inputs, t.outputs, t.direction, t.counterparty].map(csvCell).join(",")
-    );
-    downloadBlob([header, ...lines].join("\n"), "text/csv;charset=utf-8", `transactions_${sanitizeFilename(id)}.csv`);
-    showToast(`Exported formula-safe CSV for ${id}`, "success");
+    const headers = {};
+    if (typeof authToken === "string" && authToken) {
+      headers.Authorization = `Bearer ${authToken}`;
+    }
+    const res = await fetch(`/api/v1/report/${encodeURIComponent(id)}/csv?limit=100`, { headers });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const csvText = await res.text();
+    downloadBlob(csvText, "text/csv;charset=utf-8", `transactions_${sanitizeFilename(id)}.csv`);
+    showToast(`Exported server-sanitized CSV for ${id}`, "success");
+    if (authSession?.can_view_audit) loadModelAuditLog();
   } catch (err) {
     showToast(`CSV export failed: ${err.message}`, "error");
   }
 }
 
 function exportAlertsCSV() {
-  const header = ["alert_id", "wallet_id", "risk_score", "risk_level", "anomaly_score", "reason", "timestamp", "status", "feedback", "updated_by", "updated_at_24h", "data_provenance"].join(",");
+  const header = ["alert_id", "wallet_id", "risk_score", "risk_level", "anomaly_score", "reason", "timestamp", "status", "feedback", "feedback_note", "updated_by", "updated_at_24h", "data_provenance"].join(",");
   const lines = state.allAlerts.map((a) =>
     [
       a.alert_id,
@@ -1365,6 +1442,7 @@ function exportAlertsCSV() {
       a.timestamp,
       a.status,
       a.feedback || "pending",
+      a.feedback_note || "",
       a.updated_by || "",
       a.updated_at_24h || "",
       "synthetic_demo_case",
@@ -1679,6 +1757,8 @@ async function loadEnsembleStatus(silent = false) {
 
     // Populate Architecture Truth & Calibration Grids (View 9 & View 14)
     renderArchitectureSummary(st.architecture_summary);
+    renderCalibrationPanel(st.calibration);
+    renderHistoricalComparison(st.historical_comparison);
 
     // Populate AI / Anomaly Model Comparison Table (Screen 9)
     const mBody = document.getElementById("ai-model-metrics-body");
@@ -1883,6 +1963,91 @@ async function inspectEllipticTx(txId) {
   } catch (err) {
     showToast(`Elliptic inspection failed: ${err.message}`, "error");
   }
+}
+
+// ============================================================================
+// MODEL CALIBRATION & HISTORICAL MODEL COMPARISON
+// ============================================================================
+function renderCalibrationPanel(cal) {
+  if (!cal || !cal.fused_test) return;
+  const ft = cal.fused_test;
+  const basePct = (Number(ft.base_rate || 0) * 100).toFixed(2);
+  setText("lab-calibration-meta", `Brier: ${ft.brier ?? "—"} · ECE: ${ft.ece ?? "—"} · Illicit base: ${basePct}%`);
+
+  const canvas = document.getElementById("lab-calibration-chart");
+  if (!canvas || typeof Chart === "undefined") return;
+  destroyChart("lab-calibration");
+
+  const bins = Array.isArray(ft.bins) ? ft.bins : [];
+  const gsBins = Array.isArray(cal.graphsage_test?.bins) ? cal.graphsage_test.bins : [];
+  const gsMap = new Map(gsBins.map((b) => [b.bin, b.empirical_rate]));
+
+  state.charts["lab-calibration"] = new Chart(canvas, {
+    type: "line",
+    data: {
+      labels: bins.map((b) => b.bin),
+      datasets: [
+        {
+          label: "Fused Observed Illicit Rate",
+          data: bins.map((b) => b.empirical_rate),
+          borderColor: "#38bdf8",
+          backgroundColor: "rgba(56,189,248,0.16)",
+          tension: 0.25,
+          pointRadius: 3.5,
+          borderWidth: 2.2,
+        },
+        {
+          label: "GraphSAGE Observed Rate",
+          data: bins.map((b) => (gsMap.has(b.bin) ? gsMap.get(b.bin) : null)),
+          borderColor: "#10b981",
+          spanGaps: true,
+          tension: 0.25,
+          pointRadius: 3,
+          borderWidth: 2,
+        },
+        {
+          label: "Perfect Calibration (mean pred)",
+          data: bins.map((b) => b.mean_pred),
+          borderColor: "#94a3b8",
+          borderDash: [5, 4],
+          pointRadius: 0,
+          borderWidth: 1.5,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: "#cbd5e1", font: { size: 11 } } } },
+      scales: {
+        x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.06)" } },
+        y: { min: 0, max: 1.0, ticks: { color: "#64748b" }, grid: { color: "rgba(148,163,184,0.08)" } },
+      },
+    },
+  });
+}
+
+function renderHistoricalComparison(rows) {
+  const tbody = document.getElementById("lab-history-compare-body");
+  if (!tbody || !Array.isArray(rows)) return;
+  clear(tbody);
+  rows.forEach((r) => {
+    const dRoc = Number(r.delta_roc_vs_legacy || 0);
+    const dLabel = dRoc === 0 ? "baseline" : `${dRoc > 0 ? "+" : ""}${dRoc.toFixed(4)}`;
+    const dCls = dRoc > 0.05 ? "text-emerald" : dRoc < 0 ? "text-crimson" : "text-muted";
+    const statusCls = r.status === "Deprecated" ? "critical" : r.status === "Precomputed" ? "info" : "low";
+    tbody.appendChild(
+      el("tr", {}, [
+        el("td", { textContent: r.model }),
+        el("td", {}, el("span", { className: `badge ${statusCls}`, textContent: r.version })),
+        el("td", { className: "mono", textContent: Number(r.test_roc_auc).toFixed(4) }),
+        el("td", { className: `mono ${dCls}`, textContent: dLabel }),
+        el("td", { className: "mono", textContent: Number(r.test_pr_auc).toFixed(4) }),
+        el("td", { className: "mono", textContent: Number(r.test_f1).toFixed(3) }),
+        el("td", { className: "mono", textContent: `${(Number(r.test_fpr) * 100).toFixed(2)}%` }),
+      ])
+    );
+  });
 }
 
 // ============================================================================

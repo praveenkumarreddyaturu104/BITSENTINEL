@@ -109,6 +109,42 @@ def _sigmoid(x: np.ndarray | float) -> np.ndarray | float:
     return 1.0 / (1.0 + np.exp(-np.clip(x, -40.0, 40.0)))
 
 
+def _compute_calibration(probs: np.ndarray, labels: np.ndarray, n_bins: int = 10) -> Dict[str, Any]:
+    """Compute empirical Brier score, ECE, base rate, and reliability bins (no sklearn needed)."""
+    p = np.clip(probs.astype(np.float64), 0.0, 1.0)
+    y = labels.astype(np.float64)
+    n = int(len(y))
+    if n == 0:
+        return {"n": 0, "base_rate": 0.0, "brier": None, "ece": None, "bins": []}
+
+    brier = float(np.mean((p - y) ** 2))
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    bins: List[Dict[str, Any]] = []
+    for i in range(n_bins):
+        lo, hi = float(edges[i]), float(edges[i + 1])
+        mask = (p >= lo) & (p <= hi if i == n_bins - 1 else p < hi)
+        cnt = int(mask.sum())
+        if cnt == 0:
+            continue
+        mean_pred = float(p[mask].mean())
+        emp_rate = float(y[mask].mean())
+        ece += (cnt / n) * abs(emp_rate - mean_pred)
+        bins.append({
+            "bin": f"{lo:.1f}-{hi:.1f}",
+            "count": cnt,
+            "mean_pred": round(mean_pred, 4),
+            "empirical_rate": round(emp_rate, 4),
+        })
+    return {
+        "n": n,
+        "base_rate": round(float(y.mean()), 4),
+        "brier": round(brier, 4),
+        "ece": round(float(ece), 4),
+        "bins": bins,
+    }
+
+
 def _count_params(state: Dict[str, np.ndarray]) -> int:
     return int(sum(arr.size for arr in state.values()))
 
@@ -413,6 +449,49 @@ class EnsembleForensicEngine:
         val_tp = int(((self.sage_probs[val_mask] >= thr_sage) & (self.y[val_mask] == 1)).sum())
         test_tp = int(((self.sage_probs[test_mask] >= thr_sage) & (self.y[test_mask] == 1)).sum())
 
+        # Empirical calibration & class-imbalance metrics computed directly from replay arrays
+        calibration = {
+            "fused_val": _compute_calibration(self.risk[val_mask], self.y[val_mask]),
+            "fused_test": _compute_calibration(self.risk[test_mask], self.y[test_mask]),
+            "graphsage_test": _compute_calibration(self.sage_probs[test_mask], self.y[test_mask]),
+        }
+
+        # Historical model comparison vs legacy inverted Isolation Forest baseline
+        leg_test = self.metrics.get("test", {}).get("isolation_forest", {})
+        leg_roc = float(leg_test.get("roc_auc", 0.0) or 0.0)
+        leg_pr = float(leg_test.get("pr_auc", 0.0) or 0.0)
+        leg_f1 = float(leg_test.get("f1", 0.0) or 0.0)
+
+        def _hist_row(name: str, version: str, status: str, tm: Dict[str, Any]):
+            roc = float(tm.get("roc_auc", 0.0) or 0.0)
+            pr = float(tm.get("pr_auc", 0.0) or 0.0)
+            f1 = float(tm.get("f1", 0.0) or 0.0)
+            return {
+                "model": name,
+                "version": version,
+                "status": status,
+                "test_roc_auc": round(roc, 4),
+                "test_pr_auc": round(pr, 4),
+                "test_f1": round(f1, 3),
+                "test_fpr": round(float(tm.get("fpr", 0.0) or 0.0), 4),
+                "delta_roc_vs_legacy": round(roc - leg_roc, 4),
+                "delta_pr_vs_legacy": round(pr - leg_pr, 4),
+                "delta_f1_vs_legacy": round(f1 - leg_f1, 3),
+            }
+
+        historical_comparison = [
+            _hist_row("Isolation Forest (99f)", "v1 (legacy)", "Deprecated", leg_test),
+        ]
+        if self.iforest_v2_metrics and isinstance(self.iforest_v2_metrics.get("test"), dict):
+            historical_comparison.append(
+                _hist_row("Isolation Forest (169f, oriented)", "v2 (fixed)", "Active", self.iforest_v2_metrics["test"])
+            )
+        historical_comparison.extend([
+            _hist_row("GraphSAGE (2-layer)", "v1 (NumPy)", "Live", self.metrics.get("test", {}).get("graphsage", {})),
+            _hist_row("LSTM (seq=5)", "v1 (audited)", "Precomputed", self.metrics.get("test", {}).get("lstm", {})),
+            _hist_row("Logistic Fusion (SAGE+LSTM+IFv1)", "v1 (NumPy)", "Active", self.metrics.get("test", {}).get("fused", {})),
+        ])
+
         return {
             "available": True,
             "model_source": str(self.model_dir.name) if self.model_dir else "unknown",
@@ -471,6 +550,8 @@ class EnsembleForensicEngine:
             },
             "targets": self.metrics.get("targets", {}),
             "per_step_fused_test": self.metrics.get("per_step_fused_test", []),
+            "calibration": calibration,
+            "historical_comparison": historical_comparison,
             "training_history": self.history,
             "thresholds": {
                 "thr_high": self.fusion_info["thr_high"],
@@ -611,11 +692,16 @@ class EnsembleForensicEngine:
             })
 
         edges = []
+        max_elliptic_edges = 180
         e_id = 1
+        truncated_edges = False
         for u in selected:
             u_str = str(int(self.ids[u]))
             for v in self.adj_out.get(u, []):
                 if v in selected:
+                    if len(edges) >= max_elliptic_edges:
+                        truncated_edges = True
+                        break
                     is_susp = (float(self.risk[u]) >= self.fusion_info["thr_high"]) or (
                         float(self.risk[v]) >= self.fusion_info["thr_high"]
                     )
@@ -629,6 +715,8 @@ class EnsembleForensicEngine:
                         }
                     })
                     e_id += 1
+            if truncated_edges:
+                break
 
         # Top anomalous standardized features (|z-score| relative to replay set)
         vec = self.X[idx]
@@ -668,6 +756,8 @@ class EnsembleForensicEngine:
                 "hops": hops,
                 "nodes": nodes,
                 "edges": edges,
+                "truncated": truncated_edges,
+                "edge_cap": max_elliptic_edges,
             },
         }
 

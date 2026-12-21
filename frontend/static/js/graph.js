@@ -248,7 +248,8 @@ function filterGraphHops(hops) {
     })
     .then((data) => {
       if (countEl) {
-        countEl.textContent = `${data.nodes.length} nodes · ${data.edges.length} edges · ${hops}-hop`;
+        const capNote = data.truncated ? ` (capped at ${data.edge_cap || 300})` : "";
+        countEl.textContent = `${data.nodes.length} nodes · ${data.edges.length} edges${capNote} · ${hops}-hop`;
       }
       initCytoscapeGraph("cy-canvas-main", data, {
         inspectorId: "node-inspector",

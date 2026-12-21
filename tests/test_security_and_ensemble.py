@@ -282,6 +282,52 @@ class TestSecurityAndEnsemble(unittest.TestCase):
         self.assertIn("T-42", arch["temporal_drift_note"])
         self.assertIn("not yet re-fused", arch["iforest_v2_role"])
 
+        # Calibration metrics & historical comparison vs legacy IForest v1
+        cal = st["calibration"]
+        self.assertIn("fused_test", cal)
+        self.assertGreaterEqual(cal["fused_test"]["brier"], 0.0)
+        self.assertLessEqual(cal["fused_test"]["brier"], 1.0)
+        self.assertGreaterEqual(cal["fused_test"]["ece"], 0.0)
+        self.assertGreater(len(cal["fused_test"]["bins"]), 0)
+
+        hist = st["historical_comparison"]
+        self.assertGreaterEqual(len(hist), 4)
+        self.assertEqual(hist[0]["version"], "v1 (legacy)")
+        ifv2_rows = [r for r in hist if r["version"] == "v2 (fixed)"]
+        self.assertEqual(len(ifv2_rows), 1)
+        self.assertGreater(ifv2_rows[0]["delta_roc_vs_legacy"], 0.5)
+
+    def test_server_csv_formula_injection_and_malformed_mempool_json(self):
+        from backend.api.investigation import safe_csv_value
+        self.assertTrue(safe_csv_value("=CMD|'/C calc'!A0").startswith("'="))
+        self.assertTrue(safe_csv_value("  +SUM(A1:A2)").startswith("'"))
+        self.assertTrue(safe_csv_value("@1+1").startswith("'@"))
+        self.assertEqual(safe_csv_value("tx-1042-001"), "tx-1042-001")
+
+        csv_res = self.client.get("/api/v1/report/W-1042/csv?limit=10")
+        self.assertEqual(csv_res.status_code, 200)
+        self.assertIn("text/csv", csv_res.headers.get("content-type", ""))
+        self.assertIn("attachment; filename=\"transactions_W-1042.csv\"", csv_res.headers.get("content-disposition", ""))
+        self.assertIn("data_provenance", csv_res.text.splitlines()[0])
+        self.assertIn("synthetic_demo_case", csv_res.text)
+
+        # Malformed upstream JSON should degrade gracefully without crashing
+        scored = mempool_service._score_live_recent_tx({"txid": None, "fee": "not-a-num", "vsize": 0, "value": "bad"})
+        self.assertEqual(scored["value_btc"], 0.0)
+        self.assertEqual(scored["fee_sat"], 0)
+        self.assertGreaterEqual(scored["vsize"], 1)
+
+        inv_res = self.client.get("/api/v1/investigation/W-1042")
+        self.assertEqual(inv_res.status_code, 200)
+        self.assertEqual(inv_res.json()["data_provenance"], "synthetic_demo_case")
+        self.assertRegex(inv_res.json()["accessed_at_24h"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+
+        # Elliptic inspect graph includes edge cap metadata
+        top_tx = self.client.get("/api/v1/model/replay/top?limit=1").json()["items"][0]["tx_id"]
+        insp = self.client.get(f"/api/v1/model/replay/tx/{top_tx}?hops=2").json()
+        self.assertEqual(insp["graph"]["edge_cap"], 180)
+        self.assertLessEqual(len(insp["graph"]["edges"]), 180)
+
     def test_graph_cycle_protection_and_edge_cap(self):
         import networkx as nx
         from backend.services.graph_service import GraphService

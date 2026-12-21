@@ -12,6 +12,9 @@
   <script src="/static/vendor/cytoscape.min.js" defer></script>
 </head>
 <body>
+  <noscript>
+    <div class="error-banner" role="alert">BitSentinel requires JavaScript to load live Bitcoin Mempool telemetry, interactive Cytoscape graphs, Chart.js analytics, and AAI model benchmarks.</div>
+  </noscript>
   <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
 
   <!-- Left Navigation Sidebar -->
@@ -278,8 +281,8 @@
           <span class="live-strip-val" id="dash-mp-fee">—</span>
         </div>
         <div class="live-strip-item">
-          <span class="live-strip-label">Real AI Ensemble</span>
-          <span class="live-strip-val text-cyan" id="dash-ai-runtime">GraphSAGE + LSTM</span>
+          <span class="live-strip-label">Real AI Ensemble (AAI)</span>
+          <span class="live-strip-val text-cyan" id="dash-ai-runtime">SAGE + LSTM + IFv2</span>
         </div>
       </div>
 
@@ -490,6 +493,7 @@
           <p class="view-subtitle">Historical volume, counterparty dispersion, and multi-dimensional signal profile.</p>
         </div>
         <div class="header-actions">
+          <span class="prov-badge demo">Demo Case Data</span>
           <span id="prof-risk-badge" class="badge high">HIGH RISK</span>
           <button type="button" class="btn btn-outline" data-goto-view="view-network-graph">Open Graph</button>
           <button type="button" class="btn btn-primary" data-goto-view="view-suspicious-path">Follow the Money</button>
@@ -541,6 +545,7 @@
           <h1 class="view-title">Transaction Activity</h1>
           <p class="view-subtitle">Chronological ledger flow, incoming/outgoing asymmetry, and fee signals.</p>
         </div>
+        <span class="prov-badge demo">Demo Case Data</span>
       </div>
 
       <div class="card">
@@ -613,8 +618,9 @@
         <div>
           <div class="view-eyebrow">Stage 3 · Follow the Money</div>
           <h1 class="view-title">Suspicious Path Tracing</h1>
-          <p class="view-subtitle">Dynamic multi-hop fund dispersion chain traced from the transaction graph.</p>
+          <p class="view-subtitle">Cycle-safe multi-hop fund dispersion chain traced from the transaction graph.</p>
         </div>
+        <span class="prov-badge demo">Demo Case Data</span>
       </div>
 
       <div class="kpi-grid">
@@ -646,7 +652,7 @@
         <div>
           <div class="view-eyebrow">Stage 4 · Detection</div>
           <h1 class="view-title">AI / Anomaly Analysis</h1>
-          <p class="view-subtitle">Target anomaly index plus verified metrics from your Elliptic GraphSAGE + LSTM + Fusion ensemble.</p>
+          <p class="view-subtitle">Demo case anomaly score plus historical Elliptic benchmark (GraphSAGE live NumPy, audited LSTM inside Fusion, legacy IForest v1 vs fixed IForest v2).</p>
         </div>
         <button type="button" class="btn btn-indigo" data-goto-view="view-ai-lab">Explore 82,965 Real TXs →</button>
       </div>
@@ -706,6 +712,7 @@
           <h1 class="view-title">Risk Engine Breakdown</h1>
           <p class="view-subtitle">Transparent weighted risk score combining ML, graph topology, transaction behavior, and temporal bursts.</p>
         </div>
+        <span class="prov-badge demo">Demo Case Data</span>
       </div>
 
       <div class="grid-2-asym">
@@ -744,6 +751,7 @@
           <h1 class="view-title">Why Was This Wallet Flagged?</h1>
           <p class="view-subtitle">Human-readable forensic reason codes linked directly to supporting ledger evidence.</p>
         </div>
+        <span class="prov-badge demo">Demo Case Data</span>
       </div>
       <div class="reason-card-grid" id="why-flagged-cards"></div>
     </main>
@@ -757,6 +765,7 @@
           <p class="view-subtitle">Printable decision-support dossier with formula-safe CSV and JSON exports.</p>
         </div>
         <div class="header-actions">
+          <span class="prov-badge demo">Demo Case Data</span>
           <button type="button" class="btn btn-primary" id="btn-print-report">Print / Save PDF</button>
           <button type="button" class="btn btn-outline" id="btn-export-json">Download JSON</button>
           <button type="button" class="btn btn-outline" id="btn-export-csv">Download Safe CSV</button>
@@ -771,7 +780,7 @@
           </div>
           <div class="align-right">
             <div class="report-case-id">CASE: <span id="rep-target-id">W-1042</span></div>
-            <p>Decision-Support Investigative Brief</p>
+            <p>Decision-Support Brief · <span id="rep-provenance-label">synthetic_demo_case</span></p>
           </div>
         </div>
 
@@ -782,7 +791,14 @@
           <div>Connected Entities: <strong id="rep-conn-entities">—</strong></div>
           <div>Case Status: <strong id="rep-case-status">—</strong></div>
           <div>Compiled Date: <strong id="rep-compiled-date">—</strong></div>
+          <div>Schema Version: <strong id="rep-schema-version">—</strong></div>
+          <div>Exported (24h): <strong id="rep-exported-at">—</strong></div>
         </div>
+
+        <p id="rep-disclaimer-text" style="font-size:0.78rem;color:#7c2d12;background:#fff7ed;border:1px solid #fdba74;padding:8px 12px;border-radius:6px;margin-bottom:12px;">Decision-support brief generated from synthetic demo case data — not verified live mainnet attribution or proof of criminal activity.</p>
+
+        <h3 class="report-section-title">Primary Traced Flow Path</h3>
+        <div id="rep-path-summary" class="mono" style="font-size:0.82rem;color:#0f172a;background:#f8fafc;border:1px solid #e2e8f0;padding:8px 12px;border-radius:6px;">—</div>
 
         <h3 class="report-section-title">Evidence Breakdown by Category</h3>
         <div class="report-cat-grid" id="rep-categories-grid"></div>
@@ -916,6 +932,31 @@
           <span class="prov-badge replay">Historical Replay · Not Live Mainnet Scoring</span>
         </div>
         <div class="arch-grid" id="lab-arch-summary-grid"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">
+            <span>Model Confidence Calibration (Test T-35..T-49)</span>
+            <span class="card-title-meta mono" id="lab-calibration-meta">Brier: — · ECE: —</span>
+          </div>
+          <div class="chart-box"><canvas id="lab-calibration-chart"></canvas></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Historical Model Comparison (Δ vs Legacy IForest v1)</span>
+            <span class="card-title-meta">Test Split (steps 35–49)</span>
+          </div>
+          <div class="table-container">
+            <table class="data-table">
+              <thead>
+                <tr><th>Model</th><th>Version</th><th>ROC</th><th>Δ ROC</th><th>PR-AUC</th><th>F1</th><th>FPR</th></tr>
+              </thead>
+              <tbody id="lab-history-compare-body"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
       <!-- RBAC Model Governance & Update Access (ML / XML Engineers Only) -->
@@ -1057,6 +1098,33 @@
         <div class="modal-actions">
           <button type="button" class="btn btn-outline" id="btn-modal-logout">Sign Out</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Alert Analyst Feedback Note Modal -->
+  <div class="modal-overlay" id="feedback-modal" hidden role="dialog" aria-modal="true" aria-labelledby="feedback-modal-title">
+    <div class="modal-box">
+      <div class="card-title">
+        <span id="feedback-modal-title">Alert Feedback Note</span>
+        <button type="button" class="btn btn-outline btn-xs" id="btn-close-feedback-modal">Close</button>
+      </div>
+      <div class="modal-field">
+        <label for="feedback-modal-select">Classification</label>
+        <select id="feedback-modal-select" class="select">
+          <option value="pending">Pending Review</option>
+          <option value="needs_investigation">Requires Further Investigation</option>
+          <option value="false_positive">False Positive</option>
+          <option value="legitimate">Legitimate Activity</option>
+        </select>
+      </div>
+      <div class="modal-field">
+        <label for="feedback-modal-note">Analyst Note (max 240 chars, audit-logged)</label>
+        <input type="text" id="feedback-modal-note" class="input" maxlength="240" placeholder="Reason for classification…">
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" id="btn-cancel-feedback-modal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="btn-save-feedback-modal">Save Feedback</button>
       </div>
     </div>
   </div>

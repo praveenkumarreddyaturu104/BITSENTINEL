@@ -1,9 +1,12 @@
+import csv
+import io
 import json
 import re
 from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Path, Query
+from fastapi.responses import Response
 
 from backend.schemas import (
     AlertFeedbackUpdate,
@@ -22,6 +25,15 @@ router = APIRouter(tags=["Investigation"])
 WALLET_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 ALERT_ID_PATTERN = r"^[A-Za-z0-9_-]{1,32}$"
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+_FORMULA_PREFIX_RE = re.compile(r"^\s*[=+\-@\t\r]")
+
+
+def safe_csv_value(value) -> str:
+    """Neutralize spreadsheet formula injection including leading-whitespace bypasses."""
+    s = "" if value is None else str(value)
+    if _FORMULA_PREFIX_RE.match(s):
+        return "'" + s
+    return s
 
 
 def _require_alert_editor(authorization: Optional[str], action: str) -> dict:
@@ -209,10 +221,22 @@ def submit_alert_feedback(
 
 
 @router.get("/investigation/{wallet_id}")
-def get_investigation_dossier(wallet_id: str = Path(..., pattern=WALLET_ID_PATTERN)):
+def get_investigation_dossier(
+    wallet_id: str = Path(..., pattern=WALLET_ID_PATTERN),
+    authorization: Optional[str] = Header(None),
+):
     assessment = risk_service.get_wallet_assessment(wallet_id)
     if not assessment:
         raise HTTPException(status_code=404, detail="Wallet not found.")
+
+    sess = auth_service.get_session(authorization)
+    auth_service.log_audit(
+        sess["username"] if sess else "public_readonly",
+        sess["role"] if sess else "anonymous",
+        "view_investigation",
+        "ALLOWED",
+        f"Dossier accessed for {wallet_id}",
+    )
 
     conn = get_db_connection()
     try:
@@ -230,6 +254,8 @@ def get_investigation_dossier(wallet_id: str = Path(..., pattern=WALLET_ID_PATTE
     suspicious_path = graph_service.trace_suspicious_path(wallet_id)
 
     return {
+        "data_provenance": "synthetic_demo_case",
+        "accessed_at_24h": now_24h(),
         "wallet": wallet_row,
         "risk_assessment": assessment,
         "graph": graph,
@@ -364,3 +390,66 @@ def get_evidence_report(
         "suspicious_transactions": susp_txs,
         "connected_paths": [susp_path],
     }
+
+
+@router.get("/report/{wallet_id}/csv")
+def export_report_csv_server(
+    wallet_id: str = Path(..., pattern=WALLET_ID_PATTERN),
+    limit: int = Query(100, ge=1, le=200),
+    authorization: Optional[str] = Header(None),
+):
+    """Server-side RFC 4180 + formula-injection-safe CSV export with audit logging."""
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT 1 FROM wallets WHERE wallet_id = ?", (wallet_id,))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=404, detail="Wallet not found.")
+        cursor.execute(
+            """
+            SELECT tx_id, timestamp, amount_btc, fee_btc, inputs_count, outputs_count, source_wallet, dest_wallet
+            FROM transactions
+            WHERE source_wallet = ? OR dest_wallet = ?
+            ORDER BY timestamp DESC LIMIT ?
+            """,
+            (wallet_id, wallet_id, limit),
+        )
+        rows = cursor.fetchall()
+    finally:
+        conn.close()
+
+    sess = auth_service.get_session(authorization)
+    auth_service.log_audit(
+        sess["username"] if sess else "public_readonly",
+        sess["role"] if sess else "anonymous",
+        "export_report_csv",
+        "ALLOWED",
+        f"Formula-safe CSV exported for {wallet_id} ({len(rows)} rows)",
+    )
+
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(["tx_id", "timestamp", "amount_btc", "fee_btc", "inputs", "outputs", "direction", "counterparty", "data_provenance"])
+    for r in rows:
+        is_out = r["source_wallet"] == wallet_id
+        writer.writerow([
+            safe_csv_value(r["tx_id"]),
+            safe_csv_value(r["timestamp"]),
+            safe_csv_value(r["amount_btc"]),
+            safe_csv_value(r["fee_btc"]),
+            safe_csv_value(r["inputs_count"]),
+            safe_csv_value(r["outputs_count"]),
+            safe_csv_value("Outgoing" if is_out else "Incoming"),
+            safe_csv_value(r["dest_wallet"] if is_out else r["source_wallet"]),
+            "synthetic_demo_case",
+        ])
+
+    safe_name = re.sub(r"[^A-Za-z0-9_-]", "_", wallet_id)[:64]
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="transactions_{safe_name}.csv"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

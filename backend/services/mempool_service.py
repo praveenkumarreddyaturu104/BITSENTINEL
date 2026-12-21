@@ -25,6 +25,24 @@ def _fmt_24h(epoch_sec: Optional[int]) -> Optional[str]:
     except Exception:
         return None
 
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    try:
+        if val is None or isinstance(val, bool):
+            return default
+        return int(float(val))
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    try:
+        if val is None or isinstance(val, bool):
+            return default
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
 import requests
 
 from backend.config import (
@@ -239,10 +257,12 @@ class MempoolService:
         return {}
 
     def _score_live_recent_tx(self, tx: Dict[str, Any]) -> Dict[str, Any]:
-        txid = str(tx.get("txid", ""))
-        vsize = max(int(tx.get("vsize", 1) or 1), 1)
-        fee_sat = int(tx.get("fee", 0) or 0)
-        value_sat = int(tx.get("value", 0) or 0)
+        if not isinstance(tx, dict):
+            tx = {}
+        txid = str(tx.get("txid", "") or "")
+        vsize = max(_safe_int(tx.get("vsize"), 1), 1)
+        fee_sat = max(_safe_int(tx.get("fee"), 0), 0)
+        value_sat = max(_safe_int(tx.get("value"), 0), 0)
         value_btc = value_sat / 1e8
         fee_rate = fee_sat / vsize
 
@@ -331,25 +351,28 @@ class MempoolService:
         blocks = []
         if isinstance(blocks_raw, list):
             for b in blocks_raw[:6]:
+                if not isinstance(b, dict):
+                    continue
                 blocks.append({
-                    "id": str(b.get("id", "")),
-                    "height": int(b.get("height", 0) or 0),
-                    "timestamp": int(b.get("timestamp", 0) or 0),
-                    "tx_count": int(b.get("tx_count", 0) or 0),
-                    "size_mb": round((b.get("size", 0) or 0) / 1e6, 2),
+                    "id": str(b.get("id", "") or ""),
+                    "height": _safe_int(b.get("height"), 0),
+                    "timestamp": _safe_int(b.get("timestamp"), 0),
+                    "tx_count": _safe_int(b.get("tx_count"), 0),
+                    "size_mb": round(_safe_float(b.get("size"), 0.0) / 1e6, 2),
                 })
 
         fetched_ts = int(time.time())
+        mp_dict = mempool_raw if isinstance(mempool_raw, dict) else None
         return {
             "online": online,
             "data_provenance": "live_bitcoin_mainnet",
             "active_provider": mp_prov or tip_prov or rec_prov or "offline",
             "latency_ms": mp_lat or tip_lat,
-            "tip_height": int(tip_raw) if (tip_raw and str(tip_raw).isdigit()) else None,
+            "tip_height": _safe_int(tip_raw, 0) if (tip_raw and str(tip_raw).strip().isdigit()) else None,
             "mempool": {
-                "count": int(mempool_raw.get("count", 0)) if isinstance(mempool_raw, dict) else None,
-                "vsize_mb": round(mempool_raw.get("vsize", 0) / 1e6, 2) if isinstance(mempool_raw, dict) else None,
-                "total_fee_btc": round(mempool_raw.get("total_fee", 0) / 1e8, 4) if isinstance(mempool_raw, dict) else None,
+                "count": _safe_int(mp_dict.get("count"), 0) if mp_dict else None,
+                "vsize_mb": round(_safe_float(mp_dict.get("vsize"), 0.0) / 1e6, 2) if mp_dict else None,
+                "total_fee_btc": round(_safe_float(mp_dict.get("total_fee"), 0.0) / 1e8, 4) if mp_dict else None,
             },
             "fees": fees,
             "recent_txs": recent_txs,
@@ -372,23 +395,27 @@ class MempoolService:
         if not isinstance(raw, dict):
             return {"found": False, "txid": txid, "provider": None, "errors": errs}
 
-        vin = raw.get("vin") or []
-        vout = raw.get("vout") or []
-        total_out_sat = sum(int(o.get("value", 0) or 0) for o in vout)
-        fee_sat = int(raw.get("fee", 0) or 0)
-        size = max(int(raw.get("weight", 0) or 0) // 4 or int(raw.get("size", 1) or 1), 1)
+        vin = raw.get("vin") if isinstance(raw.get("vin"), list) else []
+        vout = raw.get("vout") if isinstance(raw.get("vout"), list) else []
+        total_out_sat = sum(_safe_int(o.get("value"), 0) for o in vout if isinstance(o, dict))
+        fee_sat = max(_safe_int(raw.get("fee"), 0), 0)
+        size = max(_safe_int(raw.get("weight"), 0) // 4 or _safe_int(raw.get("size"), 1), 1)
         out_addrs = []
         for o in vout[:25]:
+            if not isinstance(o, dict):
+                continue
             addr = o.get("scriptpubkey_address")
             if addr:
-                out_addrs.append({"address": addr, "value_btc": round(int(o.get("value", 0) or 0) / 1e8, 6)})
+                out_addrs.append({"address": str(addr), "value_btc": round(_safe_int(o.get("value"), 0) / 1e8, 6)})
 
         in_addrs = []
         for i in vin[:25]:
-            prev = i.get("prevout") or {}
+            if not isinstance(i, dict):
+                continue
+            prev = i.get("prevout") if isinstance(i.get("prevout"), dict) else {}
             addr = prev.get("scriptpubkey_address")
             if addr:
-                in_addrs.append({"address": addr, "value_btc": round(int(prev.get("value", 0) or 0) / 1e8, 6)})
+                in_addrs.append({"address": str(addr), "value_btc": round(_safe_int(prev.get("value"), 0) / 1e8, 6)})
 
         signals = []
         score = 10.0
@@ -408,11 +435,13 @@ class MempoolService:
             signals.append("Unconfirmed in live mempool")
 
         score = min(98.0, round(score, 1))
-        status_obj = raw.get("status") or {}
+        status_obj = raw.get("status") if isinstance(raw.get("status"), dict) else {}
         block_time = status_obj.get("block_time")
         now_ts = int(time.time())
         return {
             "found": True,
+            "data_provenance": "live_bitcoin_mainnet",
+            "fetched_at_24h": _fmt_24h(now_ts),
             "provider": prov,
             "latency_ms": lat,
             "txid": raw.get("txid", txid),
@@ -446,21 +475,23 @@ class MempoolService:
         if not isinstance(raw, dict):
             return {"found": False, "address": address, "provider": None, "errors": errs}
 
-        chain = raw.get("chain_stats") or {}
-        mp = raw.get("mempool_stats") or {}
-        funded = int(chain.get("funded_txo_sum", 0) or 0)
-        spent = int(chain.get("spent_txo_sum", 0) or 0)
-        balance_sat = funded - spent + int(mp.get("funded_txo_sum", 0) or 0) - int(mp.get("spent_txo_sum", 0) or 0)
-        tx_count = int(chain.get("tx_count", 0) or 0) + int(mp.get("tx_count", 0) or 0)
+        chain = raw.get("chain_stats") if isinstance(raw.get("chain_stats"), dict) else {}
+        mp = raw.get("mempool_stats") if isinstance(raw.get("mempool_stats"), dict) else {}
+        funded = _safe_int(chain.get("funded_txo_sum"), 0)
+        spent = _safe_int(chain.get("spent_txo_sum"), 0)
+        balance_sat = funded - spent + _safe_int(mp.get("funded_txo_sum"), 0) - _safe_int(mp.get("spent_txo_sum"), 0)
+        tx_count = _safe_int(chain.get("tx_count"), 0) + _safe_int(mp.get("tx_count"), 0)
 
         return {
             "found": True,
+            "data_provenance": "live_bitcoin_mainnet",
+            "fetched_at_24h": _fmt_24h(int(time.time())),
             "provider": prov,
             "latency_ms": lat,
             "address": address,
             "tx_count": tx_count,
-            "confirmed_tx_count": int(chain.get("tx_count", 0) or 0),
-            "mempool_tx_count": int(mp.get("tx_count", 0) or 0),
+            "confirmed_tx_count": _safe_int(chain.get("tx_count"), 0),
+            "mempool_tx_count": _safe_int(mp.get("tx_count"), 0),
             "total_received_btc": round(funded / 1e8, 6),
             "total_sent_btc": round(spent / 1e8, 6),
             "balance_btc": round(balance_sat / 1e8, 6),
@@ -501,24 +532,26 @@ class MempoolService:
             pages_fetched += 1
 
             for tx in raw:
-                txid = str(tx.get("txid", ""))
+                if not isinstance(tx, dict):
+                    continue
+                txid = str(tx.get("txid", "") or "")
                 if not txid or txid in seen:
                     continue
                 seen.add(txid)
-                vin = tx.get("vin") or []
-                vout = tx.get("vout") or []
+                vin = tx.get("vin") if isinstance(tx.get("vin"), list) else []
+                vout = tx.get("vout") if isinstance(tx.get("vout"), list) else []
                 received_sat = sum(
-                    int(o.get("value", 0) or 0)
+                    _safe_int(o.get("value"), 0)
                     for o in vout
-                    if o.get("scriptpubkey_address") == address
+                    if isinstance(o, dict) and o.get("scriptpubkey_address") == address
                 )
                 sent_sat = sum(
-                    int((i.get("prevout") or {}).get("value", 0) or 0)
+                    _safe_int((i.get("prevout") or {}).get("value"), 0)
                     for i in vin
-                    if (i.get("prevout") or {}).get("scriptpubkey_address") == address
+                    if isinstance(i, dict) and isinstance(i.get("prevout"), dict) and i["prevout"].get("scriptpubkey_address") == address
                 )
                 net_btc = (received_sat - sent_sat) / 1e8
-                status_obj = tx.get("status") or {}
+                status_obj = tx.get("status") if isinstance(tx.get("status"), dict) else {}
                 bt = status_obj.get("block_time")
                 now_ts = int(time.time())
                 all_txs.append({
@@ -530,12 +563,12 @@ class MempoolService:
                     "timestamp_24h": _fmt_24h(bt or now_ts),
                     "input_count": len(vin),
                     "output_count": len(vout),
-                    "fee_sat": int(tx.get("fee", 0) or 0),
+                    "fee_sat": max(_safe_int(tx.get("fee"), 0), 0),
                     "direction": "Incoming" if net_btc >= 0 else "Outgoing",
                     "net_btc": round(net_btc, 6),
                 })
 
-            confirmed = [tx for tx in raw if (tx.get("status") or {}).get("confirmed")]
+            confirmed = [tx for tx in raw if isinstance(tx, dict) and isinstance(tx.get("status"), dict) and tx["status"].get("confirmed")]
             if len(raw) < 25 or not confirmed:
                 has_more = False
                 break
@@ -546,6 +579,8 @@ class MempoolService:
 
         result = {
             "found": pages_fetched > 0 or bool(all_txs),
+            "data_provenance": "live_bitcoin_mainnet",
+            "fetched_at_24h": _fmt_24h(int(time.time())),
             "address": address,
             "provider": active_provider,
             "pages_fetched": pages_fetched,
