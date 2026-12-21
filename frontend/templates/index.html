@@ -6,6 +6,7 @@
   <meta name="description" content="AI-Powered Monitoring &amp; Analysis of Bitcoin Transaction (Mempool Surveillance)">
   <title>BitSentinel · AI-Powered Monitoring &amp; Analysis of Bitcoin Transaction (Mempool Surveillance)</title>
   <!-- Cache-busted locally vendored libraries (strict CSP script-src 'self' / offline-ready) -->
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=__ASSET_V__">
   <link rel="stylesheet" href="/static/css/style.css?v=__ASSET_V__">
   <script src="/static/vendor/chart.umd.min.js" defer></script>
   <script src="/static/vendor/cytoscape.min.js" defer></script>
@@ -204,6 +205,11 @@
           <span class="pill-hide-sm">Security</span>
         </button>
 
+        <button type="button" class="status-pill-btn auth-pill" id="topbar-auth-btn" title="Sign in for alert triage, feedback, audit logs, and model governance">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+          <span id="topbar-auth-text">Sign In</span>
+        </button>
+
         <button type="button" class="status-pill-btn case-pill" id="topbar-case-btn" title="Jump to active wallet case">
           <span class="pulse-dot"></span>
           <span class="mono" id="active-case-badge">W-1042</span>
@@ -233,6 +239,24 @@
           <button type="button" class="btn btn-outline" data-goto-view="view-live-mempool">Live Mempool</button>
           <button type="button" class="btn btn-primary" data-goto-view="view-wallet-profile">Start W-1042 Story →</button>
         </div>
+      </div>
+
+      <!-- Data Provenance & Last Updated Bar -->
+      <div class="prov-row">
+        <div class="prov-group">
+          <span class="prov-badge live">Live Mainnet</span>
+          <span>Top strip queries Mempool API</span>
+          <span class="prov-badge demo">Demo Baseline</span>
+          <span>KPIs &amp; W-1042 case are synthetic demo data</span>
+          <span class="prov-badge replay">Historical Replay</span>
+          <span>AAI uses Elliptic T-30 to T-49</span>
+        </div>
+        <span class="mono" id="dash-last-updated">Last updated: Loading…</span>
+      </div>
+
+      <div class="error-banner" id="dash-error-banner" hidden>
+        <span id="dash-error-text">Unable to reach backend telemetry.</span>
+        <button type="button" class="btn btn-outline btn-xs" id="btn-dash-retry">Retry</button>
       </div>
 
       <!-- Live Telemetry Strip -->
@@ -383,9 +407,21 @@
           <p class="view-subtitle">Filter, update triage status, and pivot into flagged wallets.</p>
         </div>
         <div class="header-actions">
+          <span class="prov-badge demo">Demo Case Data</span>
+          <button type="button" class="btn btn-outline" id="btn-alerts-signin">Sign In to Triage</button>
           <button type="button" class="btn btn-outline" id="btn-refresh-alerts">Refresh</button>
           <button type="button" class="btn btn-primary" id="btn-export-alerts-csv">Export Safe CSV</button>
         </div>
+      </div>
+
+      <div class="advisory-banner" id="alerts-auth-banner">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+        <span id="alerts-auth-text">Read-only mode: sign in as an <strong>Analyst, ML/XML Engineer, or Admin</strong> to change alert statuses or submit analyst feedback.</span>
+      </div>
+
+      <div class="error-banner" id="alerts-error-banner" hidden>
+        <span id="alerts-error-text">Failed to load alerts.</span>
+        <button type="button" class="btn btn-outline btn-xs" id="btn-alerts-retry">Retry</button>
       </div>
 
       <div class="card">
@@ -406,7 +442,7 @@
         <div class="table-container">
           <table class="data-table">
             <thead>
-              <tr><th>Alert ID</th><th>Wallet ID</th><th>Risk</th><th>Anomaly</th><th>Trigger Reason</th><th>Time</th><th>Status</th><th>Action</th></tr>
+              <tr><th>Alert ID</th><th>Wallet ID</th><th>Risk</th><th>Anomaly</th><th>Trigger Reason</th><th>Time</th><th>Status</th><th>Feedback</th><th>Action</th></tr>
             </thead>
             <tbody id="full-alerts-table"></tbody>
           </table>
@@ -641,7 +677,7 @@
       <div class="card">
         <div class="card-title">
           <span>Uploaded Model Ensemble Benchmark (Elliptic Val &amp; Test)</span>
-          <span class="card-title-meta">models/ensemble/metrics.json</span>
+          <span class="prov-badge replay">Historical Replay · T-30..T-49</span>
         </div>
         <div class="table-container">
           <table class="data-table">
@@ -651,6 +687,14 @@
             <tbody id="ai-model-metrics-body"></tbody>
           </table>
         </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Model Architecture &amp; Reliability Transparency</span>
+          <span class="card-title-meta">Live vs. Precomputed Components</span>
+        </div>
+        <div class="arch-grid" id="ai-arch-summary-grid"></div>
       </div>
     </main>
 
@@ -772,8 +816,15 @@
           <p class="view-subtitle">Failover priority: #1 mempool.emzy.de → #2 blockstream.info → #3 mempool.space (SSRF-hardened).</p>
         </div>
         <div class="header-actions">
+          <span class="prov-badge live">Live Mainnet</span>
+          <span class="card-title-meta mono" id="mp-last-updated">Last updated: —</span>
           <button type="button" class="btn btn-primary" id="btn-refresh-mempool">Refresh Live Feed</button>
         </div>
+      </div>
+
+      <div class="error-banner" id="mempool-error-banner" hidden>
+        <span id="mempool-error-text">Live Mempool providers temporarily unreachable.</span>
+        <button type="button" class="btn btn-outline btn-xs" id="btn-mempool-retry">Retry</button>
       </div>
 
       <div class="provider-grid" id="mempool-providers-grid"></div>
@@ -859,6 +910,14 @@
         <div id="lab-fusion-bars"></div>
       </div>
 
+      <div class="card">
+        <div class="card-title">
+          <span>Architecture Truth, Drift &amp; Calibration Notes</span>
+          <span class="prov-badge replay">Historical Replay · Not Live Mainnet Scoring</span>
+        </div>
+        <div class="arch-grid" id="lab-arch-summary-grid"></div>
+      </div>
+
       <!-- RBAC Model Governance & Update Access (ML / XML Engineers Only) -->
       <div class="card">
         <div class="card-title">
@@ -870,11 +929,11 @@
             <div id="rbac-auth-box">
               <p class="text-secondary mb-12">Only authenticated <strong>ML Engineers</strong> or <strong>XML / XAI Engineers</strong> can update detection thresholds or retrain Isolation Forest v2. Analysts remain read-only.</p>
               <div class="flex-gap mb-12">
-                <input type="text" id="rbac-username" class="input mono" maxlength="64" autocomplete="username" placeholder="Username (ml_lead / xml_lead)">
+                <input type="text" id="rbac-username" class="input mono" maxlength="64" autocomplete="username" placeholder="Username">
                 <input type="password" id="rbac-password" class="input" maxlength="128" autocomplete="current-password" placeholder="Password">
                 <button type="button" class="btn btn-primary" id="btn-rbac-login">Sign In</button>
               </div>
-              <div class="text-muted" id="rbac-helper-note">Bootstrap credentials stored locally in data/demo_credentials.local.txt (or env vars AAI_ML_PASSWORD / AAI_XML_PASSWORD).</div>
+              <div class="text-muted" id="rbac-helper-note">Credentials are managed server-side by the platform administrator. Sessions expire automatically after 30 minutes.</div>
             </div>
             <div id="rbac-session-box" hidden>
               <div class="flex-gap mb-12">
@@ -964,6 +1023,41 @@
         <button type="button" class="btn btn-outline btn-xs" id="btn-close-security-modal">Close</button>
       </div>
       <div id="security-checklist"></div>
+    </div>
+  </div>
+
+  <!-- Global Sign-In Modal -->
+  <div class="modal-overlay" id="auth-modal" hidden role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <div class="modal-box">
+      <div class="card-title">
+        <span id="auth-modal-title">Sign In · Role-Based Access</span>
+        <button type="button" class="btn btn-outline btn-xs" id="btn-close-auth-modal">Close</button>
+      </div>
+      <p class="text-secondary mb-12">Roles: <strong>Admin / ML / XML</strong> (model updates, alert triage, audit logs), <strong>Analyst</strong> (alert triage, feedback, audit logs), <strong>Viewer</strong> (read-only). Sessions expire after 30 minutes and are stored strictly in memory.</p>
+      <div id="auth-modal-login-form">
+        <div class="modal-field">
+          <label for="modal-username">Username</label>
+          <input type="text" id="modal-username" class="input mono" maxlength="64" autocomplete="username" placeholder="Enter username">
+        </div>
+        <div class="modal-field">
+          <label for="modal-password">Password</label>
+          <input type="password" id="modal-password" class="input" maxlength="128" autocomplete="current-password" placeholder="Enter password">
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" id="btn-cancel-auth-modal">Cancel</button>
+          <button type="button" class="btn btn-primary" id="btn-modal-login-submit">Sign In</button>
+        </div>
+      </div>
+      <div id="auth-modal-session-info" hidden>
+        <div class="stat-tile mb-12">
+          <span class="stat-tile-label">Active Session</span>
+          <span class="stat-tile-val" id="modal-session-detail">—</span>
+          <span class="text-muted" id="modal-session-expiry">—</span>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" id="btn-modal-logout">Sign Out</button>
+        </div>
+      </div>
     </div>
   </div>
 

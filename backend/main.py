@@ -1,4 +1,5 @@
 import logging
+import os
 import threading
 import time
 from collections import defaultdict, deque
@@ -6,7 +7,7 @@ from typing import Deque, Dict
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.api import ensemble, investigation, mempool, transactions, wallets
@@ -17,6 +18,7 @@ from backend.config import (
     STATIC_DIR,
     TEMPLATES_DIR,
 )
+from backend.services.auth_service import auth_service, get_client_ip, is_production
 from backend.services.database import init_database, seed_database
 
 logger = logging.getLogger("bitsentinel")
@@ -25,10 +27,15 @@ logger = logging.getLogger("bitsentinel")
 init_database()
 seed_database()
 
+_enable_docs = (not is_production()) or (os.getenv("ENABLE_DOCS", "").lower() == "true")
+
 app = FastAPI(
     title="BitSentinel - Mempool Surveillance",
     description="AI-Powered Monitoring & Analysis of Bitcoin Transaction (Mempool Surveillance)",
-    version="2.2.0",
+    version="2.3.0",
+    docs_url="/docs" if _enable_docs else None,
+    redoc_url="/redoc" if _enable_docs else None,
+    openapi_url="/openapi.json" if _enable_docs else None,
 )
 
 # Strict CORS (no wildcard with credentials)
@@ -44,12 +51,17 @@ app.add_middleware(
 # In-memory sliding-window rate limiter (protects local API & live proxy quotas)
 _rate_lock = threading.Lock()
 _rate_buckets: Dict[str, Deque[float]] = defaultdict(deque)
+_MAX_RATE_BUCKETS = 2048
 
 
 def _check_rate_limit(key: str, limit_per_min: int) -> bool:
     now = time.monotonic()
     cutoff = now - 60.0
     with _rate_lock:
+        if len(_rate_buckets) > _MAX_RATE_BUCKETS:
+            stale = [k for k, d in _rate_buckets.items() if not d or d[-1] < cutoff]
+            for k in stale:
+                _rate_buckets.pop(k, None)
         dq = _rate_buckets[key]
         while dq and dq[0] < cutoff:
             dq.popleft()
@@ -62,7 +74,7 @@ def _check_rate_limit(key: str, limit_per_min: int) -> bool:
 @app.middleware("http")
 async def security_and_rate_limit_middleware(request: Request, call_next):
     path = request.url.path
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
 
     if path.startswith("/api/"):
         is_mempool = path.startswith("/api/v1/mempool/")
@@ -85,6 +97,13 @@ async def security_and_rate_limit_middleware(request: Request, call_next):
     )
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    is_https = (
+        is_production()
+        or request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+    if is_https:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         "script-src 'self'; "
@@ -138,9 +157,20 @@ def health():
         "status": "healthy",
         "service": "BitSentinel - Mempool Surveillance",
         "description": "AI-Powered Monitoring & Analysis of Bitcoin Transaction (Mempool Surveillance)",
-        "version": "2.2.0",
+        "version": "2.3.0",
+        "environment": "production" if is_production() else "development",
         "security_headers": True,
+        "docs_enabled": _enable_docs,
+        "auth_configured": auth_service.has_configured_users(),
     }
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    icon_path = STATIC_DIR / "favicon.svg"
+    if icon_path.exists():
+        return FileResponse(str(icon_path), media_type="image/svg+xml")
+    return JSONResponse(status_code=204, content=None)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -152,6 +182,7 @@ def index():
         STATIC_DIR / "css" / "style.css",
         STATIC_DIR / "js" / "graph.js",
         STATIC_DIR / "js" / "app.js",
+        STATIC_DIR / "favicon.svg",
     ]
     version_tag = str(int(max((p.stat().st_mtime for p in asset_files if p.exists()), default=0)))
     html = html.replace("__ASSET_V__", version_tag)

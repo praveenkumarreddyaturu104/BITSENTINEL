@@ -59,10 +59,44 @@ class TestSecurityAndEnsemble(unittest.TestCase):
         self.assertEqual(res2.status_code, 422)
 
     def test_alert_status_allowlist_and_404(self):
+        # Unauthenticated alert updates MUST be blocked with 401 (even valid statuses)
+        unauth = self.client.patch("/api/v1/alerts/A-1042", json={"status": "Investigating"})
+        self.assertEqual(unauth.status_code, 401)
+        # Schema validation runs before handler auth check or rejects invalid status
         bad_status = self.client.patch("/api/v1/alerts/A-1042", json={"status": "HackedStatus"})
         self.assertEqual(bad_status.status_code, 422)
-        missing = self.client.patch("/api/v1/alerts/A-DOES-NOT-EXIST", json={"status": "Resolved"})
-        self.assertEqual(missing.status_code, 404)
+
+        # Sign in as analyst to verify authenticated 404 & feedback flow
+        import re
+        from backend.services.auth_service import DEMO_CREDS_PATH
+        creds = {}
+        for line in DEMO_CREDS_PATH.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"^(\w+)\s*\|\s*role=(\w+)\s*\|\s*password=(.+)$", line.strip())
+            if m:
+                creds[m.group(1)] = m.group(3).strip()
+
+        lg = self.client.post("/api/v1/auth/login", json={"username": "analyst_demo", "password": creds["analyst_demo"]})
+        self.assertEqual(lg.status_code, 200)
+        tok = lg.json()["token"]
+        headers = {"Authorization": f"Bearer {tok}"}
+        try:
+            missing = self.client.patch("/api/v1/alerts/A-DOES-NOT-EXIST", json={"status": "Resolved"}, headers=headers)
+            self.assertEqual(missing.status_code, 404)
+
+            fb_unauth = self.client.post("/api/v1/alerts/A-1042/feedback", json={"feedback": "false_positive", "note": "test"})
+            self.assertEqual(fb_unauth.status_code, 401)
+
+            fb_ok = self.client.post(
+                "/api/v1/alerts/A-1042/feedback",
+                json={"feedback": "needs_investigation", "note": "Verified fan-out burst"},
+                headers=headers,
+            )
+            self.assertEqual(fb_ok.status_code, 200)
+            self.assertEqual(fb_ok.json()["feedback"], "needs_investigation")
+            # Restore default pending feedback
+            self.client.post("/api/v1/alerts/A-1042/feedback", json={"feedback": "pending", "note": ""}, headers=headers)
+        finally:
+            self.client.post("/api/v1/auth/logout", headers=headers)
 
     def test_mempool_ssrf_and_validation(self):
         bad_tx = self.client.get("/api/v1/mempool/tx/not-a-real-txid")
@@ -201,10 +235,141 @@ class TestSecurityAndEnsemble(unittest.TestCase):
             if prev_high is not None:
                 ensemble_engine.fusion_info["thr_high"] = prev_high
 
-        # 4. Audit log emits 24h timestamps and captures denials + approvals
-        audit = self.client.get("/api/v1/model/audit-log?limit=20").json()["items"]
-        self.assertGreater(len(audit), 0)
-        self.assertRegex(audit[0]["timestamp_24h"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+        # 4. Audit log requires authentication (401 unauth), returns 24h records when signed in
+        unauth_audit = self.client.get("/api/v1/model/audit-log?limit=20")
+        self.assertEqual(unauth_audit.status_code, 401)
+
+        an_lg = self.client.post("/api/v1/auth/login", json={"username": "analyst_demo", "password": creds["analyst_demo"]})
+        self.assertEqual(an_lg.status_code, 200)
+        an_hdr = {"Authorization": f"Bearer {an_lg.json()['token']}"}
+        try:
+            audit_res = self.client.get("/api/v1/model/audit-log?limit=20", headers=an_hdr)
+            self.assertEqual(audit_res.status_code, 200)
+            audit = audit_res.json()["items"]
+            self.assertGreater(len(audit), 0)
+            self.assertRegex(audit[0]["timestamp_24h"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+        finally:
+            self.client.post("/api/v1/auth/logout", headers=an_hdr)
+
+    def test_no_credential_file_or_env_hints_in_public_html(self):
+        html = self.client.get("/").text
+        for leaked in ("demo_credentials.local.txt", "AAI_ML_PASSWORD", "AAI_XML_PASSWORD", "AAI_ANALYST_PASSWORD", "AAI_ADMIN_PASSWORD"):
+            self.assertNotIn(leaked, html, f"Public HTML leaked internal credential hint: {leaked}")
+        self.assertIn("Live Mainnet", html)
+        self.assertIn("Demo Baseline", html)
+        self.assertIn("Historical Replay", html)
+        self.assertIn("/static/favicon.svg", html)
+
+    def test_favicon_and_hsts_on_https_proxy(self):
+        fav = self.client.get("/favicon.ico")
+        self.assertEqual(fav.status_code, 200)
+        svg = self.client.get("/static/favicon.svg")
+        self.assertEqual(svg.status_code, 200)
+        r_https = self.client.get("/health", headers={"X-Forwarded-Proto": "https"})
+        self.assertEqual(r_https.status_code, 200)
+        self.assertIn("max-age=31536000", r_https.headers.get("Strict-Transport-Security", ""))
+
+    def test_report_provenance_and_architecture_summary(self):
+        rep = self.client.get("/api/v1/report/W-1042").json()
+        self.assertEqual(rep["data_provenance"], "synthetic_demo_case")
+        self.assertEqual(rep["schema_version"], "2.3.0")
+        self.assertRegex(rep["exported_at_24h"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+        self.assertIn("synthetic demo", rep["disclaimer"].lower())
+
+        st = self.client.get("/api/v1/model/status").json()
+        arch = st["architecture_summary"]
+        self.assertEqual(arch["data_provenance"], "historical_elliptic_replay_steps_30_49")
+        self.assertIn("T-42", arch["temporal_drift_note"])
+        self.assertIn("not yet re-fused", arch["iforest_v2_role"])
+
+    def test_graph_cycle_protection_and_edge_cap(self):
+        import networkx as nx
+        from backend.services.graph_service import GraphService
+
+        svc = GraphService()
+        g = nx.DiGraph()
+        g.add_node("X1", risk_score=80.0, risk_level="HIGH", degree=2, fan_in=1, fan_out=1)
+        g.add_node("X2", risk_score=75.0, risk_level="HIGH", degree=2, fan_in=1, fan_out=1)
+        g.add_node("X3", risk_score=70.0, risk_level="HIGH", degree=2, fan_in=1, fan_out=1)
+        g.add_edge("X1", "X2", amount_btc=1.5, is_suspicious=True, timestamp="2026-04-25 10:00")
+        g.add_edge("X2", "X3", amount_btc=1.2, is_suspicious=True, timestamp="2026-04-25 11:00")
+        g.add_edge("X3", "X1", amount_btc=1.0, is_suspicious=True, timestamp="2026-04-25 12:00")
+        svc._graph = g
+
+        traced = svc.trace_suspicious_path("X1")
+        self.assertEqual(traced["path"], ["X1", "X2", "X3"])
+        self.assertEqual(len(traced["path"]), len(set(traced["path"])))
+        self.assertTrue(traced["cycle_detected"])
+        self.assertAlmostEqual(traced["total_amount_btc"], 2.7, places=4)
+
+        sub = svc.get_neighborhood_subgraph("X1", hops=2)
+        self.assertFalse(sub["truncated"])
+        self.assertEqual(sub["edge_cap"], 300)
+
+    def test_prod_auth_fails_closed_without_writing_creds_file(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from backend.services import auth_service as auth_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            users_path = tmp_dir / "auth_users.json"
+            creds_path = tmp_dir / "demo_credentials.local.txt"
+            clean_env = {
+                "ENV": "production",
+                "AAI_ADMIN_PASSWORD": "",
+                "AAI_ML_PASSWORD": "",
+                "AAI_XML_PASSWORD": "",
+                "AAI_ANALYST_PASSWORD": "",
+                "AAI_VIEWER_PASSWORD": "",
+            }
+            with mock.patch.dict(os.environ, clean_env, clear=False), \
+                 mock.patch.object(auth_mod, "DATA_DIR", tmp_dir), \
+                 mock.patch.object(auth_mod, "AUTH_USERS_PATH", users_path), \
+                 mock.patch.object(auth_mod, "DEMO_CREDS_PATH", creds_path):
+                svc = auth_mod.AuthService()
+                self.assertFalse(creds_path.exists())
+                self.assertFalse(svc.has_configured_users())
+                sess, code, _ = svc.login("ml_lead", "anything")
+                self.assertIsNone(sess)
+                self.assertEqual(code, 503)
+
+    def test_prod_admin_role_can_update_and_viewer_is_read_only(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from backend.services import auth_service as auth_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            users_path = tmp_dir / "auth_users.json"
+            creds_path = tmp_dir / "demo_credentials.local.txt"
+            prod_env = {
+                "ENV": "production",
+                "AAI_ADMIN_PASSWORD": "TestAdminOnlyPassword1!",
+                "AAI_VIEWER_PASSWORD": "TestViewerOnlyPassword1!",
+                "AAI_ML_PASSWORD": "",
+                "AAI_XML_PASSWORD": "",
+                "AAI_ANALYST_PASSWORD": "",
+            }
+            with mock.patch.dict(os.environ, prod_env, clear=False), \
+                 mock.patch.object(auth_mod, "DATA_DIR", tmp_dir), \
+                 mock.patch.object(auth_mod, "AUTH_USERS_PATH", users_path), \
+                 mock.patch.object(auth_mod, "DEMO_CREDS_PATH", creds_path):
+                svc = auth_mod.AuthService()
+                self.assertFalse(creds_path.exists())
+                adm, code_a, _ = svc.login("admin", "TestAdminOnlyPassword1!")
+                self.assertEqual(code_a, 200)
+                self.assertTrue(adm["can_update_model"])
+                self.assertTrue(adm["can_edit_alerts"])
+                self.assertTrue(adm["can_view_audit"])
+
+                vwr, code_v, _ = svc.login("viewer_demo", "TestViewerOnlyPassword1!")
+                self.assertEqual(code_v, 200)
+                self.assertFalse(vwr["can_update_model"])
+                self.assertFalse(vwr["can_edit_alerts"])
+                self.assertFalse(vwr["can_view_audit"])
 
 
 if __name__ == "__main__":

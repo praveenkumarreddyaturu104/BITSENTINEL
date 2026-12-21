@@ -228,6 +228,8 @@ button.status-pill-btn:hover { border-color: var(--border-accent); color: #fff; 
 button.status-pill-btn.mempool-online { border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.11); color: #6ee7b7; }
 button.status-pill-btn.mempool-offline { border-color: rgba(245, 158, 11, 0.36); background: rgba(245, 158, 11, 0.11); color: #fde68a; }
 button.status-pill-btn.security-pill { border-color: rgba(56, 189, 248, 0.36); background: rgba(56, 189, 248, 0.1); color: #7dd3fc; }
+button.status-pill-btn.auth-pill { border-color: rgba(129, 140, 248, 0.4); background: rgba(129, 140, 248, 0.12); color: #c7d2fe; }
+button.status-pill-btn.auth-pill.signed-in { border-color: rgba(16, 185, 129, 0.42); background: rgba(16, 185, 129, 0.12); color: #6ee7b7; }
 button.status-pill-btn.case-pill { border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.12); color: #fca5a5; }
 
 .pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; animation: pulse 1.8s infinite; flex-shrink: 0; }
@@ -434,6 +436,22 @@ button.chip.active { background: var(--cyan-dim); border-color: var(--cyan); col
 .badge.low { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.34); }
 .badge.info { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.3); }
 .badge.muted { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.22); }
+
+/* Data provenance badges & error states */
+.prov-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; font-size: 0.74rem; color: var(--text-muted); }
+.prov-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.prov-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 5px; font-size: 0.64rem; font-weight: 800; letter-spacing: 0.45px; text-transform: uppercase; white-space: nowrap; }
+.prov-badge.live { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); }
+.prov-badge.demo { background: rgba(245, 158, 11, 0.14); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.32); }
+.prov-badge.replay { background: rgba(129, 140, 248, 0.16); color: #c7d2fe; border: 1px solid rgba(129, 140, 248, 0.34); }
+.error-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 13px; border-radius: var(--radius-sm); background: rgba(239, 68, 68, 0.11); border: 1px solid rgba(239, 68, 68, 0.35); color: #fecaca; font-size: 0.78rem; margin-bottom: 12px; }
+.arch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.arch-tile { background: rgba(5, 9, 19, 0.78); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; }
+.arch-tile-title { font-size: 0.76rem; font-weight: 700; color: #fff; margin-bottom: 4px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.arch-tile-body { font-size: 0.73rem; color: var(--text-secondary); line-height: 1.45; }
+.modal-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 11px; }
+.modal-field label { font-size: 0.74rem; color: var(--text-secondary); font-weight: 600; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 
 /* ============================================================================
    TABLES

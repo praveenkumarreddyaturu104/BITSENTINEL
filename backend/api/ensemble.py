@@ -8,7 +8,13 @@ from typing import Optional
 from fastapi import APIRouter, Header, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
-from backend.services.auth_service import ALLOWED_MODEL_EDITOR_ROLES, auth_service, now_24h
+from backend.services.auth_service import (
+    ALLOWED_AUDIT_VIEWER_ROLES,
+    ALLOWED_MODEL_EDITOR_ROLES,
+    auth_service,
+    get_client_ip,
+    now_24h,
+)
 from ml.ensemble_engine import ensemble_engine
 
 router = APIRouter(tags=["AAI Model & Governance"])
@@ -51,7 +57,7 @@ def _require_model_engineer(authorization: Optional[str], action: str) -> dict:
 
 @router.post("/auth/login")
 def login(payload: LoginRequest, request: Request):
-    client_ip = request.client.host if request.client else "local"
+    client_ip = get_client_ip(request)
     sess, code, msg = auth_service.login(payload.username, payload.password, client_ip=client_ip)
     if code != 200:
         raise HTTPException(status_code=code, detail=msg)
@@ -78,7 +84,28 @@ def get_model_status():
 
 
 @router.get("/model/audit-log")
-def get_model_audit_log(limit: int = Query(30, ge=1, le=100)):
+def get_model_audit_log(
+    limit: int = Query(30, ge=1, le=100),
+    authorization: Optional[str] = Header(None),
+):
+    sess = auth_service.get_session(authorization)
+    if not sess:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required to view governance audit logs.",
+        )
+    if sess["role"] not in ALLOWED_AUDIT_VIEWER_ROLES:
+        auth_service.log_audit(
+            sess["username"],
+            sess["role"],
+            "view_audit_log",
+            "DENIED",
+            "Read-only viewer role cannot access audit log (403)",
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: audit logs require Analyst, ML/XML Engineer, or Admin role.",
+        )
     return {"items": auth_service.get_audit_log(limit=limit)}
 
 

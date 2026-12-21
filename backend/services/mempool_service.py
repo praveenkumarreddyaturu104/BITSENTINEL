@@ -48,11 +48,16 @@ class MempoolService:
                 "name": p["name"],
                 "base_url": p["base_url"],
                 "kind": p["kind"],
+                "priority": p.get("priority", 99),
                 "status": "unknown",
                 "latency_ms": None,
                 "last_checked": None,
+                "last_checked_24h": None,
                 "last_error": None,
                 "cooldown_until": 0.0,
+                "requests_ok": 0,
+                "requests_fail": 0,
+                "fallback_uses": 0,
             }
             for p in MEMPOOL_PROVIDERS
         }
@@ -103,19 +108,25 @@ class MempoolService:
             body = b"".join(chunks).decode("utf-8", errors="replace")
             return resp.status_code, body, elapsed_ms
 
-    def _record_provider(self, name: str, ok: bool, latency_ms: Optional[float], error: Optional[str] = None) -> None:
+    def _record_provider(self, name: str, ok: bool, latency_ms: Optional[float], error: Optional[str] = None, is_fallback: bool = False) -> None:
         with self._lock:
             st = self._provider_state[name]
-            st["last_checked"] = int(time.time())
+            now_ts = int(time.time())
+            st["last_checked"] = now_ts
+            st["last_checked_24h"] = _fmt_24h(now_ts)
             st["latency_ms"] = latency_ms
             if ok:
                 st["status"] = "online"
                 st["last_error"] = None
                 st["cooldown_until"] = 0.0
+                st["requests_ok"] = int(st.get("requests_ok", 0)) + 1
+                if is_fallback:
+                    st["fallback_uses"] = int(st.get("fallback_uses", 0)) + 1
             else:
                 st["status"] = "degraded"
                 st["last_error"] = error
                 st["cooldown_until"] = time.time() + MEMPOOL_CIRCUIT_COOLDOWN_SECONDS
+                st["requests_fail"] = int(st.get("requests_fail", 0)) + 1
 
     def _fetch_json_with_failover(
         self,
@@ -147,7 +158,7 @@ class MempoolService:
                     errors.append(f"{p['name']}: {err}")
                     continue
                 data = body.strip() if expect_text else json.loads(body)
-                self._record_provider(p["name"], True, latency_ms)
+                self._record_provider(p["name"], True, latency_ms, is_fallback=bool(errors))
                 if cache_key:
                     self._set_cached(cache_key, {"data": data, "provider": p["name"], "latency_ms": latency_ms})
                 return data, p["name"], latency_ms, errors
@@ -328,8 +339,10 @@ class MempoolService:
                     "size_mb": round((b.get("size", 0) or 0) / 1e6, 2),
                 })
 
+        fetched_ts = int(time.time())
         return {
             "online": online,
+            "data_provenance": "live_bitcoin_mainnet",
             "active_provider": mp_prov or tip_prov or rec_prov or "offline",
             "latency_ms": mp_lat or tip_lat,
             "tip_height": int(tip_raw) if (tip_raw and str(tip_raw).isdigit()) else None,
@@ -343,7 +356,8 @@ class MempoolService:
             "recent_blocks": blocks,
             "providers": [dict(v) for v in self._provider_state.values()],
             "warnings": (tip_errs + mp_errs + fee_errs + rec_errs + blk_errs)[:8],
-            "fetched_at": int(time.time()),
+            "fetched_at": fetched_ts,
+            "fetched_at_24h": _fmt_24h(fetched_ts),
         }
 
     def lookup_transaction(self, txid: str) -> Dict[str, Any]:

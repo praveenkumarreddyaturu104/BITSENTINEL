@@ -60,6 +60,8 @@ class GraphResponse(BaseModel):
     hops: int
     nodes: List[GraphNode]
     edges: List[GraphEdge]
+    truncated: Optional[bool] = False
+    edge_cap: Optional[int] = 300
 
 class ReasonCard(BaseModel):
     title: str
@@ -87,9 +89,17 @@ class AlertItem(BaseModel):
     reason: str
     timestamp: str
     status: str
+    feedback: Optional[str] = "pending"
+    feedback_note: Optional[str] = ""
+    updated_by: Optional[str] = None
+    updated_at_24h: Optional[str] = None
 
 class AlertStatusUpdate(BaseModel):
     status: Literal["New", "Reviewing", "Investigating", "Resolved"]
+
+class AlertFeedbackUpdate(BaseModel):
+    feedback: Literal["pending", "false_positive", "legitimate", "needs_investigation"]
+    note: str = Field("", max_length=240)
 
 class SuspiciousPathStep(BaseModel):
     step: int
@@ -107,9 +117,14 @@ class SuspiciousPathResponse(BaseModel):
     time_elapsed_days: float
     risk_propagation: str
     steps: List[SuspiciousPathStep]
+    cycle_detected: Optional[bool] = False
 
 class EvidenceReportResponse(BaseModel):
     target_id: str
+    schema_version: Optional[str] = "2.3.0"
+    data_provenance: Optional[str] = "synthetic_demo_case"
+    exported_at_24h: Optional[str] = None
+    disclaimer: Optional[str] = None
     wallet_profile: WalletDetail
     risk_assessment: RiskAssessment
     evidence_summary: Dict[str, Any]

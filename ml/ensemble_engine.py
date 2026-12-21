@@ -483,6 +483,17 @@ class EnsembleForensicEngine:
                     self.fusion_info.get("version_warning") or self.iforest_info.get("version_warning")
                 ),
             },
+            "architecture_summary": {
+                "data_provenance": "historical_elliptic_replay_steps_30_49",
+                "graphsage_role": "Live/cached pure-NumPy 2-layer undirected GraphSAGE inference (bit-for-bit parity with PyTorch).",
+                "lstm_role": "2-layer LSTM checkpoint verified via SafeUnpickler; fused scores loaded from precomputed replay_bundle.npz (per-node LSTM logits are not bundled).",
+                "iforest_legacy_role": "Legacy 99-feature outlier Isolation Forest kept read-only for audit comparison (inverted Test ROC-AUC 0.1971, 0% recall).",
+                "iforest_v2_role": "Fixed leak-free 169-feature inlier-density Isolation Forest v2 fit strictly on steps 30-34; scored independently (not yet re-fused with LSTM).",
+                "fusion_role": "Balanced Logistic Regression meta-learner weights extracted to pure NumPy (immune to scikit-learn version drift).",
+                "temporal_drift_note": "Out-of-time performance degrades after step T-42 due to known Bitcoin market/entity regime shift (temporal concept drift).",
+                "calibration_note": "Scores are uncalibrated ranking probabilities thresholded on validation steps 30-34. Treat as triage leads requiring human review, not proof of guilt.",
+                "class_imbalance_note": "Known illicit nodes are a small minority of transactions; evaluate PR-AUC, F1, and FPR alongside ROC-AUC.",
+            },
         }
 
     def get_replay_summary(self) -> Dict[str, Any]:

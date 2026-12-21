@@ -3,6 +3,11 @@ import sqlite3
 from typing import Dict, Any, List, Set
 from backend.services.database import get_db_connection
 
+MAX_SUBGRAPH_NODES = 75
+MAX_SUBGRAPH_EDGES = 300
+MAX_TRACE_HOPS = 4
+
+
 class GraphService:
     def __init__(self):
         self._graph = None
@@ -80,6 +85,14 @@ class GraphService:
                 break
 
         subgraph = G.subgraph(selected_nodes)
+        all_edges = list(subgraph.edges(data=True))
+        # Prioritize suspicious edges and larger transfers before applying the edge cap
+        all_edges.sort(
+            key=lambda e: (1 if e[2].get("is_suspicious") else 0, float(e[2].get("amount_btc", 0.0))),
+            reverse=True,
+        )
+        truncated = len(all_edges) > MAX_SUBGRAPH_EDGES
+        capped_edges = all_edges[:MAX_SUBGRAPH_EDGES]
 
         cytoscape_nodes = []
         for node, attrs in subgraph.nodes(data=True):
@@ -98,7 +111,11 @@ class GraphService:
 
         cytoscape_edges = []
         edge_idx = 1
-        for u, v, attrs in subgraph.edges(data=True):
+        seen_pairs: Set[tuple] = set()
+        for u, v, attrs in capped_edges:
+            if (u, v) in seen_pairs:
+                continue
+            seen_pairs.add((u, v))
             cytoscape_edges.append({
                 "data": {
                     "id": f"e_{edge_idx}",
@@ -115,7 +132,9 @@ class GraphService:
             "target_id": target_id,
             "hops": hops,
             "nodes": cytoscape_nodes,
-            "edges": cytoscape_edges
+            "edges": cytoscape_edges,
+            "truncated": truncated,
+            "edge_cap": MAX_SUBGRAPH_EDGES,
         }
 
     def trace_suspicious_path(self, target_id: str = "W-1042") -> Dict[str, Any]:
@@ -157,33 +176,68 @@ class GraphService:
                 "tx_count": 8,
                 "time_elapsed_days": 2.0,
                 "risk_propagation": "High",
-                "steps": steps
+                "steps": steps,
+                "cycle_detected": False,
             }
-        
-        # Generic shortest path to highest risk connected node
+
+        # Cycle-safe bounded greedy multi-hop traversal (up to MAX_TRACE_HOPS)
         G = self.get_graph()
         if G.has_node(target_id):
-            successors = list(G.successors(target_id))
-            if successors:
-                next_node = successors[0]
-                edge_data = G.get_edge_data(target_id, next_node) or {}
+            path = [target_id]
+            visited: Set[str] = {target_id}
+            seen_edges: Set[tuple] = set()
+            steps: List[Dict[str, Any]] = []
+            cycle_detected = False
+            current = target_id
+            total_amount = 0.0
+            max_risk = float(G.nodes[target_id].get("risk_score", 0.0) or 0.0)
+
+            for hop in range(1, MAX_TRACE_HOPS + 1):
+                candidates = []
+                for succ in G.successors(current):
+                    if succ in visited or (current, succ) in seen_edges:
+                        cycle_detected = True
+                        continue
+                    ed = G.get_edge_data(current, succ) or {}
+                    succ_risk = float(G.nodes[succ].get("risk_score", 30.0) or 30.0)
+                    priority = (
+                        1 if ed.get("is_suspicious") else 0,
+                        succ_risk,
+                        float(ed.get("amount_btc", 0.0) or 0.0),
+                    )
+                    candidates.append((priority, succ, ed, succ_risk))
+
+                if not candidates:
+                    break
+                candidates.sort(key=lambda item: item[0], reverse=True)
+                _, next_node, edge_data, next_risk = candidates[0]
+                amt = round(float(edge_data.get("amount_btc", 0.0) or 0.0), 4)
+                visited.add(next_node)
+                seen_edges.add((current, next_node))
+                path.append(next_node)
+                total_amount += amt
+                max_risk = max(max_risk, next_risk)
+                steps.append({
+                    "step": hop,
+                    "from_wallet": current,
+                    "to_wallet": next_node,
+                    "amount_btc": amt,
+                    "timestamp": edge_data.get("timestamp", "Recent"),
+                    "hop_risk": round(next_risk, 1),
+                })
+                current = next_node
+
+            if steps:
+                prop = "High" if max_risk >= 70 else ("Medium" if max_risk >= 45 else "Low")
                 return {
                     "target_id": target_id,
-                    "path": [target_id, next_node],
-                    "total_amount_btc": edge_data.get("amount_btc", 1.0),
-                    "tx_count": 1,
-                    "time_elapsed_days": 1.0,
-                    "risk_propagation": "Medium",
-                    "steps": [
-                        {
-                            "step": 1,
-                            "from_wallet": target_id,
-                            "to_wallet": next_node,
-                            "amount_btc": edge_data.get("amount_btc", 1.0),
-                            "timestamp": edge_data.get("timestamp", "Recent"),
-                            "hop_risk": 50.0
-                        }
-                    ]
+                    "path": path,
+                    "total_amount_btc": round(total_amount, 4),
+                    "tx_count": len(steps),
+                    "time_elapsed_days": float(len(steps)),
+                    "risk_propagation": prop,
+                    "steps": steps,
+                    "cycle_detected": cycle_detected,
                 }
 
         return {
@@ -193,7 +247,8 @@ class GraphService:
             "tx_count": 0,
             "time_elapsed_days": 0.0,
             "risk_propagation": "Low",
-            "steps": []
+            "steps": [],
+            "cycle_detected": False,
         }
 
 graph_service = GraphService()

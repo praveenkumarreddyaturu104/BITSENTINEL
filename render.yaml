@@ -10,11 +10,17 @@ services:
     envVars:
       - key: PORT
         value: "8000"
+      - key: ENV
+        value: "production"
       - key: AVL_ALLOWED_ORIGINS
+        sync: false
+      - key: AAI_ADMIN_PASSWORD
         sync: false
       - key: AAI_ML_PASSWORD
         sync: false
       - key: AAI_XML_PASSWORD
         sync: false
       - key: AAI_ANALYST_PASSWORD
+        sync: false
+      - key: AAI_VIEWER_PASSWORD
         sync: false

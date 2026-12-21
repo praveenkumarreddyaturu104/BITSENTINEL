@@ -94,9 +94,26 @@ def init_database():
         anomaly_score REAL,
         reason TEXT,
         timestamp TEXT,
-        status TEXT
+        status TEXT,
+        feedback TEXT DEFAULT 'pending',
+        feedback_note TEXT DEFAULT '',
+        updated_by TEXT,
+        updated_at_24h TEXT
     );
     """)
+
+    # Migration-safe column additions for existing SQLite databases
+    cursor.execute("PRAGMA table_info(alerts)")
+    existing_cols = {row[1] for row in cursor.fetchall()}
+    migrations = [
+        ("feedback", "ALTER TABLE alerts ADD COLUMN feedback TEXT DEFAULT 'pending'"),
+        ("feedback_note", "ALTER TABLE alerts ADD COLUMN feedback_note TEXT DEFAULT ''"),
+        ("updated_by", "ALTER TABLE alerts ADD COLUMN updated_by TEXT"),
+        ("updated_at_24h", "ALTER TABLE alerts ADD COLUMN updated_at_24h TEXT"),
+    ]
+    for col_name, ddl in migrations:
+        if col_name not in existing_cols:
+            cursor.execute(ddl)
 
     conn.commit()
     conn.close()

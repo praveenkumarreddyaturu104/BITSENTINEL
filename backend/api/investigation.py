@@ -1,15 +1,18 @@
 import json
+import re
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi import APIRouter, Header, HTTPException, Path, Query
 
 from backend.schemas import (
+    AlertFeedbackUpdate,
     AlertItem,
     AlertStatusUpdate,
     EvidenceReportResponse,
     SuspiciousPathResponse,
 )
+from backend.services.auth_service import ALLOWED_ALERT_EDITOR_ROLES, auth_service, now_24h
 from backend.services.database import get_db_connection
 from backend.services.graph_service import graph_service
 from backend.services.risk_service import risk_service
@@ -18,6 +21,30 @@ router = APIRouter(tags=["Investigation"])
 
 WALLET_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 ALERT_ID_PATTERN = r"^[A-Za-z0-9_-]{1,32}$"
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _require_alert_editor(authorization: Optional[str], action: str) -> dict:
+    sess = auth_service.get_session(authorization)
+    if not sess:
+        auth_service.log_audit("anonymous", "unauthenticated", action, "DENIED", "Missing or expired token (401)")
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required. Sign in as an Analyst, ML/XML Engineer, or Admin to modify alerts.",
+        )
+    if sess["role"] not in ALLOWED_ALERT_EDITOR_ROLES:
+        auth_service.log_audit(
+            sess["username"],
+            sess["role"],
+            action,
+            "DENIED",
+            "Read-only viewer role cannot modify alerts (403)",
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: read-only viewer accounts cannot modify alerts.",
+        )
+    return sess
 
 
 @router.get("/stats")
@@ -37,6 +64,8 @@ def get_global_stats():
         conn.close()
 
     return {
+        "data_provenance": "synthetic_demo_baseline",
+        "generated_at_24h": now_24h(),
         "total_transactions": 248523,
         "active_wallets": 38421,
         "high_risk_wallets": 142,
@@ -100,17 +129,83 @@ def list_alerts(
 def update_alert_status(
     payload: AlertStatusUpdate,
     alert_id: str = Path(..., pattern=ALERT_ID_PATTERN),
+    authorization: Optional[str] = Header(None),
 ):
+    sess = _require_alert_editor(authorization, "update_alert_status")
+    ts = now_24h()
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
-        cursor.execute("UPDATE alerts SET status = ? WHERE alert_id = ?", (payload.status, alert_id))
-        conn.commit()
-        if cursor.rowcount == 0:
+        cursor.execute("SELECT status FROM alerts WHERE alert_id = ?", (alert_id,))
+        row = cursor.fetchone()
+        if not row:
             raise HTTPException(status_code=404, detail="Alert not found.")
-        return {"alert_id": alert_id, "status": payload.status, "updated": True}
+        old_status = row["status"]
+        cursor.execute(
+            "UPDATE alerts SET status = ?, updated_by = ?, updated_at_24h = ? WHERE alert_id = ?",
+            (payload.status, sess["username"], ts, alert_id),
+        )
+        conn.commit()
     finally:
         conn.close()
+
+    auth_service.log_audit(
+        sess["username"],
+        sess["role"],
+        "update_alert_status",
+        "ALLOWED",
+        f"{alert_id}: {old_status} -> {payload.status}",
+    )
+    return {
+        "alert_id": alert_id,
+        "status": payload.status,
+        "previous_status": old_status,
+        "updated_by": sess["username"],
+        "updated_at_24h": ts,
+        "updated": True,
+    }
+
+
+@router.post("/alerts/{alert_id}/feedback")
+def submit_alert_feedback(
+    payload: AlertFeedbackUpdate,
+    alert_id: str = Path(..., pattern=ALERT_ID_PATTERN),
+    authorization: Optional[str] = Header(None),
+):
+    sess = _require_alert_editor(authorization, "alert_feedback")
+    clean_note = _CTRL_CHARS_RE.sub(" ", payload.note or "").strip()[:240]
+    ts = now_24h()
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT feedback FROM alerts WHERE alert_id = ?", (alert_id,))
+        row = cursor.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Alert not found.")
+        old_fb = row["feedback"] or "pending"
+        cursor.execute(
+            "UPDATE alerts SET feedback = ?, feedback_note = ?, updated_by = ?, updated_at_24h = ? WHERE alert_id = ?",
+            (payload.feedback, clean_note, sess["username"], ts, alert_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    auth_service.log_audit(
+        sess["username"],
+        sess["role"],
+        "alert_feedback",
+        "ALLOWED",
+        f"{alert_id}: {old_fb} -> {payload.feedback}" + (f" ({clean_note[:60]})" if clean_note else ""),
+    )
+    return {
+        "alert_id": alert_id,
+        "feedback": payload.feedback,
+        "feedback_note": clean_note,
+        "updated_by": sess["username"],
+        "updated_at_24h": ts,
+        "updated": True,
+    }
 
 
 @router.get("/investigation/{wallet_id}")
@@ -148,10 +243,22 @@ def get_suspicious_path(wallet_id: str = Path(..., pattern=WALLET_ID_PATTERN)):
 
 
 @router.get("/report/{wallet_id}", response_model=EvidenceReportResponse)
-def get_evidence_report(wallet_id: str = Path(..., pattern=WALLET_ID_PATTERN)):
+def get_evidence_report(
+    wallet_id: str = Path(..., pattern=WALLET_ID_PATTERN),
+    authorization: Optional[str] = Header(None),
+):
     assessment = risk_service.get_wallet_assessment(wallet_id)
     if not assessment:
         raise HTTPException(status_code=404, detail="Wallet not found.")
+
+    sess = auth_service.get_session(authorization)
+    auth_service.log_audit(
+        sess["username"] if sess else "public_readonly",
+        sess["role"] if sess else "anonymous",
+        "view_report",
+        "ALLOWED",
+        f"Report compiled for {wallet_id}",
+    )
 
     conn = get_db_connection()
     try:
@@ -237,6 +344,13 @@ def get_evidence_report(wallet_id: str = Path(..., pattern=WALLET_ID_PATTERN)):
 
     return {
         "target_id": wallet_id,
+        "schema_version": "2.3.0",
+        "data_provenance": "synthetic_demo_case",
+        "exported_at_24h": now_24h(),
+        "disclaimer": (
+            "Decision-support brief generated from synthetic demo case data. "
+            "Do not treat sample risk scores as verified live mainnet attribution or proof of criminal activity."
+        ),
         "wallet_profile": wallet_detail,
         "risk_assessment": assessment,
         "evidence_summary": {

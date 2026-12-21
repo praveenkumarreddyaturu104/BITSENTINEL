@@ -141,16 +141,40 @@ function downloadBlob(content, mimeType, filename) {
 }
 
 async function apiFetch(url, options = {}) {
-  const res = await fetch(url, options);
+  const opts = { ...options };
+  const headers = { ...(options.headers || {}) };
+  if (typeof authToken === "string" && authToken && !headers.Authorization) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+  opts.headers = headers;
+  const res = await fetch(url, opts);
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
       const errBody = await res.json();
       if (errBody && errBody.detail) detail = String(errBody.detail);
     } catch (_) {}
-    throw new Error(detail);
+    const err = new Error(detail);
+    err.status = res.status;
+    throw err;
   }
   return res.json();
+}
+
+function showErrorBanner(bannerId, textId, message) {
+  const banner = document.getElementById(bannerId);
+  if (textId) setText(textId, message);
+  if (banner) banner.hidden = false;
+}
+
+function hideErrorBanner(bannerId) {
+  const banner = document.getElementById(bannerId);
+  if (banner) banner.hidden = true;
+}
+
+function now24hLocal() {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
 function destroyChart(key) {
@@ -287,6 +311,7 @@ function wireUIEvents() {
       if (topSearch) topSearch.focus();
     } else if (e.key === "Escape") {
       closeSecurityModal();
+      closeAuthModal();
     }
   });
 
@@ -298,6 +323,36 @@ function wireUIEvents() {
 
   const topSecBtn = document.getElementById("topbar-security-btn");
   if (topSecBtn) topSecBtn.addEventListener("click", openSecurityModal);
+
+  const topAuthBtn = document.getElementById("topbar-auth-btn");
+  if (topAuthBtn) topAuthBtn.addEventListener("click", openAuthModal);
+
+  const alertsSignInBtn = document.getElementById("btn-alerts-signin");
+  if (alertsSignInBtn) alertsSignInBtn.addEventListener("click", openAuthModal);
+
+  const closeAuthBtn = document.getElementById("btn-close-auth-modal");
+  if (closeAuthBtn) closeAuthBtn.addEventListener("click", closeAuthModal);
+  const cancelAuthBtn = document.getElementById("btn-cancel-auth-modal");
+  if (cancelAuthBtn) cancelAuthBtn.addEventListener("click", closeAuthModal);
+  const authModal = document.getElementById("auth-modal");
+  if (authModal) {
+    authModal.addEventListener("click", (e) => {
+      if (e.target === authModal) closeAuthModal();
+    });
+  }
+  const modalLoginBtn = document.getElementById("btn-modal-login-submit");
+  if (modalLoginBtn) modalLoginBtn.addEventListener("click", handleModalLogin);
+  const modalPw = document.getElementById("modal-password");
+  if (modalPw) modalPw.addEventListener("keydown", (e) => { if (e.key === "Enter") handleModalLogin(); });
+  const modalLogoutBtn = document.getElementById("btn-modal-logout");
+  if (modalLogoutBtn) modalLogoutBtn.addEventListener("click", async () => { await handleRbacLogout(); closeAuthModal(); });
+
+  const dashRetryBtn = document.getElementById("btn-dash-retry");
+  if (dashRetryBtn) dashRetryBtn.addEventListener("click", () => { loadGlobalStats(); loadMempoolOverview(false); });
+  const alertsRetryBtn = document.getElementById("btn-alerts-retry");
+  if (alertsRetryBtn) alertsRetryBtn.addEventListener("click", loadAlerts);
+  const mpRetryBtn = document.getElementById("btn-mempool-retry");
+  if (mpRetryBtn) mpRetryBtn.addEventListener("click", () => { loadMempoolOverview(false); probeMempoolProviders(); });
 
   const closeSecBtn = document.getElementById("btn-close-security-modal");
   if (closeSecBtn) closeSecBtn.addEventListener("click", closeSecurityModal);
@@ -514,6 +569,7 @@ function handleSmartSearch(rawQuery) {
 async function loadGlobalStats() {
   try {
     const data = await apiFetch("/api/v1/stats");
+    hideErrorBanner("dash-error-banner");
     setText("kpi-total-tx", Number(data.total_transactions).toLocaleString());
     setText("kpi-active-wallets", Number(data.active_wallets).toLocaleString());
     setText("kpi-high-risk", Number(data.high_risk_wallets).toLocaleString());
@@ -522,12 +578,14 @@ async function loadGlobalStats() {
     setText("kpi-avg-risk", Number(data.avg_risk_score).toFixed(1));
     setText("kpi-today-tx", Number(data.transactions_today).toLocaleString());
     setText("sidebar-alert-pill", data.active_alerts);
+    setText("dash-last-updated", `Last updated: ${data.generated_at_24h || now24hLocal()}`);
 
     renderRiskDonutChart(data.risk_distribution);
     renderActivityTrendChart();
     renderRiskTrendChart();
     renderRiskDrivers(data.risk_drivers || []);
   } catch (err) {
+    showErrorBanner("dash-error-banner", "dash-error-text", `Unable to load dashboard stats: ${err.message}`);
     showToast(`Failed to load dashboard stats: ${err.message}`, "error");
   }
 }
@@ -677,8 +735,10 @@ async function loadTopWalletsTable() {
 async function loadAlerts() {
   try {
     state.allAlerts = await apiFetch("/api/v1/alerts");
+    hideErrorBanner("alerts-error-banner");
     renderAlertsTables();
   } catch (err) {
+    showErrorBanner("alerts-error-banner", "alerts-error-text", `Failed to load alerts: ${err.message}`);
     showToast(`Failed to load alerts: ${err.message}`, "error");
   }
 }
@@ -717,15 +777,37 @@ function renderAlertsTables() {
     return;
   }
 
+  const canEditAlerts = Boolean(authSession && authSession.can_edit_alerts);
+  const feedbackLabels = [
+    ["pending", "Pending"],
+    ["needs_investigation", "Investigate"],
+    ["false_positive", "False Positive"],
+    ["legitimate", "Legitimate"],
+  ];
+
   filtered.forEach((a) => {
     const sel = el("select", {
       className: "select",
       "aria-label": `Status for ${a.alert_id}`,
+      title: canEditAlerts ? "Update alert triage status" : "Sign in to update alert status",
       style: { padding: "4px 8px", fontSize: "0.75rem" },
       onChange: (e) => updateAlertStatus(a.alert_id, e.target.value),
     }, ["New", "Reviewing", "Investigating", "Resolved"].map((opt) =>
       el("option", { value: opt, textContent: opt, selected: a.status === opt })
     ));
+    sel.disabled = !canEditAlerts;
+
+    const currentFb = a.feedback || "pending";
+    const fbSel = el("select", {
+      className: "select",
+      "aria-label": `Feedback for ${a.alert_id}`,
+      title: canEditAlerts ? "Classify alert outcome" : "Sign in to submit analyst feedback",
+      style: { padding: "4px 8px", fontSize: "0.75rem" },
+      onChange: (e) => submitAlertFeedback(a.alert_id, e.target.value),
+    }, feedbackLabels.map(([val, lbl]) =>
+      el("option", { value: val, textContent: lbl, selected: currentFb === val })
+    ));
+    fbSel.disabled = !canEditAlerts;
 
     fullBody.appendChild(
       el("tr", {}, [
@@ -736,6 +818,7 @@ function renderAlertsTables() {
         el("td", { className: "cell-truncate", title: a.reason, textContent: a.reason }),
         el("td", { className: "mono text-muted", textContent: a.timestamp }),
         el("td", {}, sel),
+        el("td", {}, fbSel),
         el("td", {}, el("button", { type: "button", className: "btn btn-outline btn-sm", textContent: "Inspect", onClick: () => { loadTargetWallet(a.wallet_id); switchView("view-wallet-profile"); } })),
       ])
     );
@@ -743,6 +826,12 @@ function renderAlertsTables() {
 }
 
 async function updateAlertStatus(alertId, newStatus) {
+  if (!authToken) {
+    showToast("Sign in as an Analyst, ML/XML Engineer, or Admin to update alerts.", "error");
+    openAuthModal();
+    renderAlertsTables();
+    return;
+  }
   try {
     await apiFetch(`/api/v1/alerts/${encodeURIComponent(alertId)}`, {
       method: "PATCH",
@@ -751,8 +840,32 @@ async function updateAlertStatus(alertId, newStatus) {
     });
     showToast(`Alert ${alertId} marked as ${newStatus}`, "success");
     await loadAlerts();
+    if (authSession?.can_view_audit) loadModelAuditLog();
   } catch (err) {
     showToast(`Update failed: ${err.message}`, "error");
+    renderAlertsTables();
+  }
+}
+
+async function submitAlertFeedback(alertId, feedback) {
+  if (!authToken) {
+    showToast("Sign in to submit alert feedback.", "error");
+    openAuthModal();
+    renderAlertsTables();
+    return;
+  }
+  try {
+    await apiFetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ feedback, note: "" }),
+    });
+    showToast(`Feedback recorded for ${alertId}: ${feedback.replace("_", " ")}`, "success");
+    await loadAlerts();
+    if (authSession?.can_view_audit) loadModelAuditLog();
+  } catch (err) {
+    showToast(`Feedback failed: ${err.message}`, "error");
+    renderAlertsTables();
   }
 }
 
@@ -1240,9 +1353,22 @@ async function exportReportCSV() {
 }
 
 function exportAlertsCSV() {
-  const header = ["alert_id", "wallet_id", "risk_score", "risk_level", "anomaly_score", "reason", "timestamp", "status"].join(",");
+  const header = ["alert_id", "wallet_id", "risk_score", "risk_level", "anomaly_score", "reason", "timestamp", "status", "feedback", "updated_by", "updated_at_24h", "data_provenance"].join(",");
   const lines = state.allAlerts.map((a) =>
-    [a.alert_id, a.wallet_id, a.risk_score, a.risk_level, a.anomaly_score, a.reason, a.timestamp, a.status].map(csvCell).join(",")
+    [
+      a.alert_id,
+      a.wallet_id,
+      a.risk_score,
+      a.risk_level,
+      a.anomaly_score,
+      a.reason,
+      a.timestamp,
+      a.status,
+      a.feedback || "pending",
+      a.updated_by || "",
+      a.updated_at_24h || "",
+      "synthetic_demo_case",
+    ].map(csvCell).join(",")
   );
   downloadBlob([header, ...lines].join("\n"), "text/csv;charset=utf-8", "bitsentinel_alerts_queue.csv");
   showToast("Exported formula-safe alerts CSV", "success");
@@ -1259,6 +1385,7 @@ async function loadMempoolOverview(silent = false) {
     const topBtn = document.getElementById("topbar-mempool-btn");
     const sbPill = document.getElementById("sidebar-mempool-pill");
     if (data.online) {
+      hideErrorBanner("mempool-error-banner");
       if (topBtn) {
         topBtn.classList.add("mempool-online");
         topBtn.classList.remove("mempool-offline");
@@ -1273,6 +1400,7 @@ async function loadMempoolOverview(silent = false) {
       setText("dash-mp-count", data.mempool.count ? Number(data.mempool.count).toLocaleString() : "—");
       setText("dash-mp-fee", data.fees.fastestFee ? `${data.fees.fastestFee} sat/vB` : "—");
     } else {
+      showErrorBanner("mempool-error-banner", "mempool-error-text", `All live Mempool providers unreachable (${(data.warnings || []).join("; ") || "timeout"}). Local demo & historical replay remain available.`);
       if (topBtn) {
         topBtn.classList.remove("mempool-online");
         topBtn.classList.add("mempool-offline");
@@ -1282,8 +1410,10 @@ async function loadMempoolOverview(silent = false) {
         sbPill.textContent = "Down";
         sbPill.className = "nav-pill warning";
       }
-      setText("dash-mp-provider", "Offline (Local replay active)");
+      setText("dash-mp-provider", "Offline (Retry in Live tab)");
     }
+    const mpTs = data.fetched_at_24h || (data.fetched_at ? formatDateTime24h(data.fetched_at) : now24hLocal());
+    setText("mp-last-updated", `Last updated: ${mpTs}`);
 
     // View 13 KPIs
     setText("mp-tip-height", data.tip_height ? `#${Number(data.tip_height).toLocaleString()}` : "Offline");
@@ -1308,7 +1438,7 @@ async function loadMempoolOverview(silent = false) {
               el("strong", { className: "mono", textContent: p.name }),
               el("span", { className: `badge ${badgeCls}`, textContent: p.status.toUpperCase() }),
             ]),
-            el("div", { className: "text-muted", style: { fontSize: "0.72rem" }, textContent: `${p.kind.toUpperCase()} API · ${p.latency_ms ? `${p.latency_ms} ms` : (p.last_error || "Standby")}` }),
+            el("div", { className: "text-muted", style: { fontSize: "0.72rem" }, textContent: `#${p.priority || "—"} ${p.kind.toUpperCase()} · ${p.latency_ms ? `${p.latency_ms} ms` : (p.last_error || "Standby")} · OK ${p.requests_ok || 0} / Fail ${p.requests_fail || 0} / Fallback ${p.fallback_uses || 0}` }),
           ])
         );
       });
@@ -1356,6 +1486,9 @@ async function loadMempoolOverview(silent = false) {
 
     if (!silent) showToast(`Live Mempool refreshed via ${data.active_provider}`, data.online ? "success" : "error");
   } catch (err) {
+    setText("topbar-mempool-text", "Mempool: Error");
+    setText("dash-mp-provider", "Unreachable — click Retry");
+    showErrorBanner("mempool-error-banner", "mempool-error-text", `Mempool telemetry fetch failed: ${err.message}`);
     if (!silent) showToast(`Mempool error: ${err.message}`, "error");
   }
 }
@@ -1543,6 +1676,9 @@ async function loadEnsembleStatus(silent = false) {
     const thrHighInp = document.getElementById("rbac-thr-high");
     if (thrMedInp) thrMedInp.value = fusion.details.thr_medium.toFixed(4);
     if (thrHighInp) thrHighInp.value = fusion.details.thr_high.toFixed(4);
+
+    // Populate Architecture Truth & Calibration Grids (View 9 & View 14)
+    renderArchitectureSummary(st.architecture_summary);
 
     // Populate AI / Anomaly Model Comparison Table (Screen 9)
     const mBody = document.getElementById("ai-model-metrics-body");
@@ -1750,14 +1886,128 @@ async function inspectEllipticTx(txId) {
 }
 
 // ============================================================================
-// RBAC MODEL GOVERNANCE (ML / XML ENGINEERS ONLY)
+// ARCHITECTURE TRUTH & CALIBRATION PANELS
 // ============================================================================
+function renderArchitectureSummary(summary) {
+  if (!summary) return;
+  const tiles = [
+    ["GraphSAGE (Live / Cached NumPy)", "LIVE", "low", summary.graphsage_role],
+    ["LSTM (Seq=5)", "PRECOMPUTED", "info", summary.lstm_role],
+    ["Isolation Forest v2 (169f)", "FIXED", "low", summary.iforest_v2_role],
+    ["Legacy Isolation Forest (99f)", "DEPRECATED", "critical", summary.iforest_legacy_role],
+    ["Logistic Fusion Meta-Learner", "NUMPY", "info", summary.fusion_role],
+    ["Drift, Imbalance & Calibration", "CAVEAT", "medium", `${summary.temporal_drift_note} ${summary.calibration_note}`],
+  ];
+  ["ai-arch-summary-grid", "lab-arch-summary-grid"].forEach((containerId) => {
+    const grid = document.getElementById(containerId);
+    if (!grid) return;
+    clear(grid);
+    tiles.forEach(([title, tag, badgeCls, body]) => {
+      grid.appendChild(
+        el("div", { className: "arch-tile" }, [
+          el("div", { className: "arch-tile-title" }, [
+            el("span", { textContent: title }),
+            el("span", { className: `badge ${badgeCls}`, textContent: tag }),
+          ]),
+          el("div", { className: "arch-tile-body", textContent: body || "" }),
+        ])
+      );
+    });
+  });
+}
+
+// ============================================================================
+// RBAC MODEL GOVERNANCE & GLOBAL AUTH MODAL
+// ============================================================================
+function openAuthModal() {
+  const modal = document.getElementById("auth-modal");
+  if (!modal) return;
+  const form = document.getElementById("auth-modal-login-form");
+  const info = document.getElementById("auth-modal-session-info");
+  if (authSession) {
+    if (form) form.hidden = true;
+    if (info) info.hidden = false;
+    setText("modal-session-detail", `${authSession.username} · ${authSession.role_label}`);
+    setText("modal-session-expiry", `Session expires: ${authSession.expires_at_24h || "30m TTL"} (stored in memory only)`);
+  } else {
+    if (form) form.hidden = false;
+    if (info) info.hidden = true;
+  }
+  modal.hidden = false;
+  modal.classList.add("open");
+}
+
+function closeAuthModal() {
+  const modal = document.getElementById("auth-modal");
+  if (modal) {
+    modal.classList.remove("open");
+    modal.hidden = true;
+  }
+}
+
+async function handleModalLogin() {
+  const uEl = document.getElementById("modal-username");
+  const pEl = document.getElementById("modal-password");
+  const username = uEl ? uEl.value.trim() : "";
+  const password = pEl ? pEl.value : "";
+  if (!username || !password) {
+    showToast("Enter username and password.", "error");
+    return;
+  }
+  const ok = await performLogin(username, password);
+  if (ok) {
+    if (pEl) pEl.value = "";
+    closeAuthModal();
+  }
+}
+
+async function performLogin(username, password) {
+  try {
+    const res = await apiFetch("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    authToken = res.token;
+    authSession = res;
+    updateRbacUI();
+    renderAlertsTables();
+    if (res.can_view_audit) loadModelAuditLog();
+    showToast(
+      res.can_update_model
+        ? `Signed in as ${res.role_label} — model & alert controls enabled.`
+        : res.can_edit_alerts
+          ? `Signed in as ${res.role_label} — alert triage enabled (model updates restricted).`
+          : `Signed in as ${res.role_label} — read-only access.`,
+      res.can_update_model || res.can_edit_alerts ? "success" : "info"
+    );
+    return true;
+  } catch (err) {
+    showToast(`Sign-in failed: ${err.message}`, "error");
+    return false;
+  }
+}
+
 function updateRbacUI() {
   const badge = document.getElementById("rbac-status-badge");
   const authBox = document.getElementById("rbac-auth-box");
   const sessBox = document.getElementById("rbac-session-box");
   const sessUser = document.getElementById("rbac-session-user");
   const canEdit = Boolean(authSession && authSession.can_update_model);
+  const canEditAlerts = Boolean(authSession && authSession.can_edit_alerts);
+
+  const topAuthBtn = document.getElementById("topbar-auth-btn");
+  if (topAuthBtn) topAuthBtn.classList.toggle("signed-in", Boolean(authSession));
+  setText("topbar-auth-text", authSession ? `${authSession.username}` : "Sign In");
+
+  const alertsSignBtn = document.getElementById("btn-alerts-signin");
+  if (alertsSignBtn) alertsSignBtn.textContent = canEditAlerts ? `Signed in: ${authSession.username}` : "Sign In to Triage";
+  const alertsBannerText = document.getElementById("alerts-auth-text");
+  if (alertsBannerText) {
+    alertsBannerText.textContent = canEditAlerts
+      ? `Triage enabled as ${authSession.username} (${authSession.role_label}). All status changes & feedback are audit-logged.`
+      : "Read-only mode: sign in as an Analyst, ML/XML Engineer, or Admin to change alert statuses or submit analyst feedback.";
+  }
 
   if (authBox) authBox.hidden = Boolean(authSession);
   if (sessBox) sessBox.hidden = !authSession;
@@ -1765,7 +2015,7 @@ function updateRbacUI() {
   if (badge) {
     if (!authSession) {
       badge.className = "badge critical";
-      badge.textContent = "Locked · ML / XML Engineers Only";
+      badge.textContent = "Locked · Admin / ML / XML Only";
     } else if (canEdit) {
       badge.className = "badge low";
       badge.textContent = `Authorized · ${authSession.role_label}`;
@@ -1793,27 +2043,8 @@ async function handleRbacLogin() {
     showToast("Enter username and password.", "error");
     return;
   }
-  try {
-    const res = await apiFetch("/api/v1/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password }),
-    });
-    authToken = res.token;
-    authSession = res;
-    if (pEl) pEl.value = "";
-    updateRbacUI();
-    loadModelAuditLog();
-    showToast(
-      res.can_update_model
-        ? `Signed in as ${res.role_label} — model updates enabled.`
-        : `Signed in as ${res.role_label} — read-only access (ML/XML engineers only).`,
-      res.can_update_model ? "success" : "info"
-    );
-  } catch (err) {
-    showToast(`Sign-in failed: ${err.message}`, "error");
-    loadModelAuditLog();
-  }
+  const ok = await performLogin(username, password);
+  if (ok && pEl) pEl.value = "";
 }
 
 async function handleRbacLogout() {
@@ -1828,8 +2059,9 @@ async function handleRbacLogout() {
   authToken = null;
   authSession = null;
   updateRbacUI();
+  renderAlertsTables();
   loadModelAuditLog();
-  showToast("Signed out — model updates locked.", "info");
+  showToast("Signed out — privileged controls locked.", "info");
 }
 
 async function handleUpdateThresholds() {
@@ -1885,6 +2117,11 @@ async function handleRetrainIforest() {
 async function loadModelAuditLog() {
   const tbody = document.getElementById("rbac-audit-body");
   if (!tbody) return;
+  if (!authToken || !authSession?.can_view_audit) {
+    clear(tbody);
+    tbody.appendChild(el("tr", {}, el("td", { className: "empty-state", textContent: "Sign in as Analyst, ML/XML Engineer, or Admin to view governance audit logs." })));
+    return;
+  }
   try {
     const data = await apiFetch("/api/v1/model/audit-log?limit=25");
     clear(tbody);
@@ -1906,7 +2143,10 @@ async function loadModelAuditLog() {
         ])
       );
     });
-  } catch (_) {}
+  } catch (err) {
+    clear(tbody);
+    tbody.appendChild(el("tr", {}, el("td", { className: "empty-state", textContent: err.status === 401 || err.status === 403 ? "Sign in with authorized role to view audit logs." : `Audit log unavailable: ${err.message}` })));
+  }
 }
 
 // ============================================================================
@@ -1919,14 +2159,14 @@ function openSecurityModal() {
   clear(list);
 
   const checks = [
-    ["Strict Content-Security-Policy", "script-src 'self' enforced; Chart.js & Cytoscape.js vendored locally (zero CDN supply-chain risk)."],
+    ["Strict Content-Security-Policy & HSTS", "script-src 'self' with vendored Chart.js & Cytoscape.js (zero CDN risk). HSTS enforced on HTTPS / production deployments; /docs disabled in production."],
+    ["Fail-Closed Server-Side Auth & RBAC", "Salted PBKDF2-SHA256 (120k iters), hmac.compare_digest, 30m in-memory CSPRNG sessions. Roles: admin, ml_engineer, xml_engineer, analyst, viewer. Production never writes credential files."],
+    ["Protected Mutations & Audit Trail", "Alert status updates, analyst feedback, model threshold changes, retraining, and audit log reads all require server-side auth & RBAC with persistent 24h SQLite audit logging."],
     ["Zero-XSS DOM Architecture", "All dynamic views built via textContent / DOM APIs with zero inline event handlers or raw innerHTML."],
     ["Sandboxed PyTorch .pt Loader", "sage.pt and lstm.pt parsed through an allowlisted SafeUnpickler blocking arbitrary pickle execution."],
-    ["SSRF-Hardened Mempool Proxy", "Only hardcoded HTTPS origins (mempool.emzy.de, blockstream.info, mempool.space) with regex input checks & 2 MB cap."],
-    ["Strict CORS & Rate Limiting", "Wildcard CORS removed; explicit origins/methods + sliding-window per-IP rate limiting enabled."],
-    ["Formula-Safe CSV Exports", "CSV cells quote RFC 4180 delimiters and neutralize Excel formula prefixes (=, +, -, @, CR, TAB)."],
-    ["Hardened HTTP Headers", "X-Content-Type-Options: nosniff, X-Frame-Options: DENY, Referrer-Policy, Permissions-Policy, COOP/CORP, no-store on /api/."],
-    ["Validated API Contracts", "Pydantic Literal status enums, strict regex wallet/alert/txid path validation, and redacted 500 error responses."],
+    ["SSRF-Hardened Mempool Proxy", "Only hardcoded HTTPS origins (mempool.emzy.de, blockstream.info, mempool.space) with regex input checks, no redirects, 2 MB cap, and provider health counters."],
+    ["Cycle-Safe Graph & Strict CORS", "Graph neighborhoods cap nodes (75) and edges (300); fund tracing prevents cycles with strict visited sets. Proxy-aware rate limiting via X-Forwarded-For in production."],
+    ["Formula-Safe Exports & Provenance", "RFC 4180 + formula-neutralized CSV exports, schema-versioned JSON reports, and explicit Live vs Demo vs Historical Replay badges."],
   ];
 
   checks.forEach(([title, desc]) => {
