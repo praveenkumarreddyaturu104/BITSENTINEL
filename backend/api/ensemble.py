@@ -1,5 +1,6 @@
 """API endpoints for AAI (Advanced AI Model Lab) + RBAC-protected model updates (ML / XML engineers only)."""
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path as FilePath
@@ -13,6 +14,7 @@ from backend.services.auth_service import (
     ALLOWED_MODEL_EDITOR_ROLES,
     auth_service,
     get_client_ip,
+    is_production,
     now_24h,
 )
 from ml.ensemble_engine import ensemble_engine
@@ -150,6 +152,21 @@ def update_model_thresholds(
 @router.post("/model/retrain-iforest")
 def retrain_isolation_forest(authorization: Optional[str] = Header(None)):
     sess = _require_model_engineer(authorization, "retrain_iforest")
+    if is_production() and os.getenv("ALLOW_IN_CONTAINER_RETRAIN", "").lower() != "true":
+        auth_service.log_audit(
+            sess["username"],
+            sess["role"],
+            "retrain_iforest",
+            "DENIED",
+            "Blocked in free-tier production to protect 512 MB RAM cap (retrain locally via ml/fix_iforest.py)",
+        )
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "In-container retraining is disabled on free-tier production hosting to stay safely "
+                "within the 512 MB RAM limit. Run ml/fix_iforest.py locally and push updated artifacts."
+            ),
+        )
     script = BASE_DIR / "ml" / "fix_iforest.py"
     if not script.exists():
         raise HTTPException(status_code=500, detail="Retraining script unavailable.")

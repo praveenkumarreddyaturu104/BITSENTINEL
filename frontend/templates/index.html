@@ -998,9 +998,10 @@
               </div>
             </div>
             <div class="flex-gap">
-              <button type="button" class="btn btn-indigo btn-sm" id="btn-rbac-retrain" disabled>Retrain Isolation Forest v2</button>
+              <button type="button" class="btn btn-indigo btn-sm" id="btn-rbac-retrain" disabled title="Local dev only — disabled in free-tier production to stay within 512 MB RAM">Retrain Isolation Forest v2</button>
               <button type="button" class="btn btn-outline btn-sm" id="btn-rbac-refresh-audit">Refresh Audit Log</button>
             </div>
+            <div class="text-muted mt-12" style="font-size:0.72rem;">Free-tier safeguard: live retraining is disabled in production to stay within the 512 MB RAM cap. Threshold updates remain live; retrain IForest v2 locally via <code>ml/fix_iforest.py</code> and push.</div>
           </div>
         </div>
 

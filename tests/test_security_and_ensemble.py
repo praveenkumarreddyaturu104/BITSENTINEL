@@ -417,6 +417,29 @@ class TestSecurityAndEnsemble(unittest.TestCase):
                 self.assertFalse(vwr["can_edit_alerts"])
                 self.assertFalse(vwr["can_view_audit"])
 
+    def test_retrain_blocked_in_free_tier_production(self):
+        import os
+        import re
+        from unittest import mock
+        from backend.services.auth_service import DEMO_CREDS_PATH
+
+        creds = {}
+        for line in DEMO_CREDS_PATH.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"^(\w+)\s*\|\s*role=(\w+)\s*\|\s*password=(.+)$", line.strip())
+            if m:
+                creds[m.group(1)] = m.group(3).strip()
+
+        lg = self.client.post("/api/v1/auth/login", json={"username": "ml_lead", "password": creds["ml_lead"]})
+        self.assertEqual(lg.status_code, 200)
+        hdr = {"Authorization": f"Bearer {lg.json()['token']}"}
+        try:
+            with mock.patch.dict(os.environ, {"ENV": "production", "ALLOW_IN_CONTAINER_RETRAIN": ""}, clear=False):
+                res = self.client.post("/api/v1/model/retrain-iforest", headers=hdr)
+                self.assertEqual(res.status_code, 409)
+                self.assertIn("512 MB", res.json()["detail"])
+        finally:
+            self.client.post("/api/v1/auth/logout", headers=hdr)
+
 
 if __name__ == "__main__":
     unittest.main()
