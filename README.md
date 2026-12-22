@@ -1,103 +1,56 @@
-# BitSentinel — Mempool Surveillance
+# BitSentinel — Mempool Surveillance (v2.3)
 ## AI-Powered Monitoring & Analysis of Bitcoin Transaction (Mempool Surveillance)
 
----
-
-## 📌 Executive Overview
-Law enforcement and regulatory compliance teams face an exponential deluge of Bitcoin transactions. Manual tracking of complex layering, peeling chains, and money-mule networks is virtually impossible.
-
-This platform transforms noisy, high-velocity ledger data into an **evidence-oriented decision support story**:
-> **Raw Bitcoin Data &rarr; Graph Topology &rarr; Behavioral Signals &rarr; ML Anomaly Score &rarr; 0-100 Risk Engine &rarr; Explainable Reason Codes &rarr; Actionable Court Dossier**
+BitSentinel is a **strictly read-only** Bitcoin mempool surveillance and decision-support platform. It never signs, broadcasts, executes, or modifies Bitcoin transactions.
 
 ---
 
-## 👥 5-Person Role Architecture (Team Division)
-
-| Member | Role | Key Deliverable |
-| :--- | :--- | :--- |
-| **P1 - Sreenivas** | Frontend Lead | Application shell, navigation, Command Center, KPI cards & layout |
-| **P2 - Rakesh** | Frontend Graph Engineer | Cytoscape.js graph visualizer, 1-hop/2-hop filters, node inspector |
-| **P3 - Lohitha** | Frontend Investigation / Reports | Search, wallet profiling, transaction timeline, and evidence report dossier |
-| **P4 - Jathin** | Backend + Database Engineer | SQLite schema, NetworkX graph neighborhood extraction, and FastAPI REST endpoints |
-| **P5 - Praveen** | ML + XAI + Deployment | Isolation Forest anomaly detector, multi-signal risk engine, XAI reason codes & Docker |
+## Data Provenance
+Every screen explicitly labels the source of its numbers:
+- **`LIVE MAINNET`**: Real-time telemetry from allowlisted HTTPS APIs (`#1 mempool.emzy.de` -> `#2 blockstream.info` -> `#3 mempool.space`).
+- **`DEMO BASELINE`**: Synthetic investigation case (`W-1042` & 59 background wallets) stored in SQLite (`data/bitcoin.db`).
+- **`HISTORICAL REPLAY`**: Real Elliptic Bitcoin Transaction Graph (`82,965` TXs, `94,132` edges, anonymized steps `T-30..T-49`) evaluated in **AAI**.
 
 ---
 
-## 🖥️ 12-Screen Interactive Investigation Suite
-
-1. **Command Center (Main Dashboard):** 7 KPI metrics, live risk distribution donut chart, hourly transaction throughput, and recent alert tickers.
-2. **Risk Overview:** 7-day risk trend line charts, top 5 behavioral risk drivers, and top monitored high-risk entities.
-3. **Alerts Queue:** Real-time alert triage, status filtering (New, Reviewing, Investigating, Resolved), and instant inspection routing.
-4. **Wallet Search & Quick Profile:** Instant lookup with auto-suggest and entity summaries.
-5. **Wallet Profile:** Comprehensive forensic statistics (wallet age, degree, fan-in/fan-out, outgoing ratio, balance).
-6. **Transaction Activity:** Chronological ledger records, direction analysis (incoming/outgoing), fees, and timestamps.
-7. **Network Graph:** Interactive Cytoscape.js network visualizer with 1-hop and 2-hop neighborhood expansion, risk node coloring, and real-time attribute inspection.
-8. **Suspicious Path Tracing:** Multi-hop fund dispersion tracking (*"Follow the Money"* chain: `W-1042 -> W-873 -> W-667 -> W-521`).
-9. **AI / Anomaly Engine:** Unsupervised Isolation Forest scoring (`0.91 Highly Anomalous`) and top feature contribution space.
-10. **Risk Engine:** Composite 0-100 risk score breakdown:
-    $$\text{Risk} = 0.30 \times S_{\text{ML}} + 0.25 \times S_{\text{Graph}} + 0.25 \times S_{\text{Tx}} + 0.20 \times S_{\text{Temporal}}$$
-11. **Why Flagged? (XAI):** Human-interpretable forensic reason cards with concrete evidence transaction counters.
-12. **Evidence & Report:** Exportable court dossier with printable PDF styling, JSON download, and CSV export.
+## Views & Capabilities (14 Interactive Screens)
+1. **Command Center** — Live Mempool strip, demo baseline KPIs, activity/risk charts, priority alerts.
+2. **Risk Overview** — 7-day trend, drivers, top monitored wallets.
+3. **Alerts Queue** — RBAC-protected status triage, analyst feedback (`pending`, `needs_investigation`, `false_positive`, `legitimate`), feedback notes, formula-safe CSV export.
+4. **Wallet Search** — Smart routing for wallet IDs, Elliptic TX IDs, and live BTC txids/addresses.
+5. **Wallet Profile** — Forensic stats, risk gauge, radar profile.
+6. **Transaction Activity** — 24-hour timestamps, direction filter, flow breakdown.
+7. **Network Graph** — Cytoscape.js 1-hop / 2-hop ego-graph (capped at `75` nodes / `300` edges).
+8. **Suspicious Path** — Cycle-safe multi-hop flow tracing with visited-set protection.
+9. **AI / Anomaly** — Case anomaly score + Elliptic benchmark table + live vs. precomputed architecture summary.
+10. **Risk Engine** — Weighted 0–100 composite formula (`0.30*ML + 0.25*Graph + 0.25*Tx + 0.20*Temp`).
+11. **Why Flagged? (XAI)** — Evidence-linked reason cards.
+12. **Evidence & Report** — Aligned JSON, server-side formula-safe CSV (`/api/v1/report/{id}/csv`), and printable PDF dossier with disclaimer & provenance.
+13. **Live Mempool API** — Provider failover health (`OK / Fail / Fallback`), live TX/address lookup, paginated address history, malformed-JSON guards.
+14. **AAI (Advanced AI Model Lab)** — Pure-NumPy live `GraphSAGE` (parity `Val 568/568`, `Test 695/695`), leak-free `Isolation Forest v2` (`169` features, Test ROC `0.8430`), audited `LSTM` checkpoint context, empirical calibration curve (Brier `0.0512`, ECE `0.0457`), historical model comparison, and RBAC governance panel.
 
 ---
 
-## 🚀 Quickstart & Execution
+## Security Controls (v2.3)
+- **Authentication & Sessions:** `Argon2id` (`argon2-cffi`) with stdlib memory-hard `scrypt` fallback & PBKDF2 auto-upgrade; dual-mode `HttpOnly; SameSite=Strict; Secure` cookie + `Bearer` token with same-origin CSRF check; 15m idle / 60m absolute TTL; per-user session cap (`5`); 3-tier SQLite persistent login throttling; dummy KDF timing equalization; right-side `TRUSTED_PROXY_HOPS` `X-Forwarded-For` extraction.
+- **RBAC:** 5 roles (`admin`, `ml_engineer`, `xml_engineer`/`xai_engineer`, `analyst`, `viewer`). Production fails closed strictly from env vars (`AAI_ADMIN_PASSWORD`, `AAI_ML_PASSWORD`, `AAI_XML_PASSWORD`, `AAI_ANALYST_PASSWORD`, `AAI_VIEWER_PASSWORD`) and never writes credential files to disk.
+- **Tamper-Evident Audit Trail:** SHA-256 hash-chained SQLite `model_audit_log` with bounded retention (`MAX_AUDIT_ROWS`) and anonymous read throttling.
+- **ML Artifact Integrity:** Pure JSON `fusion_params.json` (zero runtime `joblib.load` on startup), `models/manifest.sha256` verification, and `.pt` zip-entry size caps.
+- **Web Hardening:** Strict `CSP` (`script-src 'self'`), SRI `sha384` on vendored JS, `HSTS`, `COOP`/`CORP`, `nosniff`, `DENY`, disabled prod `/docs`, SSRF-allowlisted proxy, parameterized SQLite (`WAL` + indexes), non-root Dockerfile + `HEALTHCHECK`.
 
-### 1. Launch Platform
+---
+
+## Quickstart & Testing
 ```bash
 python run.py
 ```
-*Or double click `run.bat` on Windows.*
-
-The script will automatically:
-1. Initialize the SQLite database (`data/bitcoin.db`) and seed all forensic cases.
-2. Train and export the Isolation Forest model (`models/model.pkl`).
-3. Start the FastAPI server on `http://127.0.0.1:8000`.
-4. Open the interactive dashboard in your default browser.
-
-### 2. Run Automated Verification Tests
+Run all tests & checks:
 ```bash
-python -m unittest tests/test_backend.py
-python -m unittest tests/test_ml.py
-python -m unittest tests/test_frontend.py
+python -m unittest discover -s tests -v
+node --check frontend/static/js/app.js
+node --check frontend/static/js/graph.js
 ```
 
-### 3. API Documentation
-Navigate to `http://127.0.0.1:8000/docs` for interactive Swagger UI documentation covering all REST endpoints.
+Note: `frontend/app.py` and `frontend/{components,dashboard,graph,investigation}/*.py` are legacy Python helper modules kept for backward compatibility with `tests/test_frontend.py`; the active UI is served from `frontend/templates/index.html` and `frontend/static/`.
 
----
-
-## 📂 Project Structure
-```
-AVL-Forensic-Project/
-├── backend/
-│   ├── api/             # Wallets, Transactions, Investigation REST APIs
-│   ├── services/        # Database (SQLite), Graph (NetworkX), Risk & XAI
-│   ├── config.py
-│   ├── schemas.py       # Pydantic data contracts
-│   └── main.py          # FastAPI application root
-├── frontend/
-│   ├── dashboard/       # KPI cards, charts, command center views
-│   ├── investigation/   # Search, wallet profile, timeline, filters
-│   ├── graph/           # Cytoscape styles and layout definitions
-│   ├── components/      # UI helpers, sidebar, navbar
-│   ├── static/          # CSS stylesheets and client JavaScript
-│   └── templates/       # Interactive 12-screen HTML template
-├── ml/
-│   ├── features.py      # Feature engineering
-│   ├── isolation_forest.py # Unsupervised anomaly detector
-│   ├── risk_engine.py   # 0-100 composite risk scoring
-│   ├── xai.py           # Feature importance attribution
-│   ├── reason_codes.py  # Forensic explanation cards
-│   └── train.py         # Pipeline trainer
-├── presentation/
-│   ├── DEMO_SCRIPT.md   # 3-5 Minute Demo Script
-│   └── CASE_W1042_SUMMARY.md # Target Wallet W-1042 Case Brief
-├── tests/               # Backend, ML, and Frontend test suites
-├── data/                # SQLite DB and synthetic Elliptic-format dataset
-├── models/              # Serialized ML models and scalers
-├── docker/              # Dockerfile and Docker Compose
-├── run.py               # One-click startup script
-├── run.bat              # Windows batch launcher
-└── requirements.txt     # Python dependencies
-```
+Free-tier hosting stays at **\$0/month** on Render (`render.yaml`, `plan: free`, peak ~`294 MB` RAM). Retrain `iforest_v2` locally via `ml/fix_iforest.py` and push updated artifacts rather than retraining inside a `512 MB` container.

@@ -23,11 +23,11 @@
 
 ### Golden Answers for Judge Questions
 
-1. **Q: Did you use a supervised or unsupervised model?**
-   - *A:* We utilize an **Isolation Forest unsupervised anomaly detector** as our primary baseline because financial crimes constantly evolve with zero-day laundering topologies. We pair this with a rule-calibrated composite risk engine and feature attribution to ensure complete explainability.
+1. **Q: Are the dashboard numbers live Bitcoin transactions?**
+   - *A:* Only the **`LIVE MAINNET`** strip and **Live Mempool API** view query real Bitcoin nodes (`mempool.emzy.de`, `blockstream.info`, `mempool.space`). The **`DEMO BASELINE`** KPIs / `W-1042` case are curated synthetic fixtures (`source_mode: curated_demo_fixture`), and **AAI** runs on the **`HISTORICAL REPLAY`** Elliptic graph (`82,965` TXs, `T-30..T-49`).
 
-2. **Q: How does this scale to the entire Bitcoin blockchain?**
-   - *A:* For this MVP, we ingested and indexed a high-velocity subset in SQLite with NetworkX. In production (Phase 1-2 on our roadmap), the architecture seamlessly migrates to **Apache Kafka** for streaming ledger ingestion and **Neo4j** for billion-scale graph queries without altering our API contracts.
+2. **Q: Did you use a supervised or unsupervised model?**
+   - *A:* **AAI** combines supervised `GraphSAGE` (live/cached NumPy, parity `695/695` TP) + audited `LSTM` inside Logistic Fusion with an independently evaluated, leak-free unsupervised **Isolation Forest v2** (`169` features, Test ROC `0.8430` vs deprecated legacy `0.1971`).
 
 3. **Q: Does your model falsely accuse innocent users?**
-   - *A:* No. Our system provides **decision support, not proof of criminal guilt**. Wallets are classified by behavioral risk signals, and no action is recommended without human review of the transparent reason codes and supporting ledger evidence.
+   - *A:* No. Flags are **uncalibrated triage leads for human review**, never proof of guilt. Empirical calibration (`Brier 0.0512`, `ECE 0.0457`, illicit base rate `6.50%`), post-`T-42` drift, and analyst feedback (`false_positive` / `legitimate` / `needs_investigation`) are tracked transparently with a SHA-256 hash-chained audit trail.
