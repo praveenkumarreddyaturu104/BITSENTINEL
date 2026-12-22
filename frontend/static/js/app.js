@@ -213,15 +213,15 @@ let authSession = null;
 // INITIALIZATION & STORYTELLING STEPPER
 // ============================================================================
 const STORY_FLOW = [
-  { view: "view-alerts", label: "1. Trigger" },
-  { view: "view-wallet-profile", label: "2. Profile" },
-  { view: "view-activity", label: "3. Activity" },
-  { view: "view-network-graph", label: "4. Graph" },
-  { view: "view-suspicious-path", label: "5. Flow" },
-  { view: "view-ai-anomaly", label: "6. AI Signal" },
-  { view: "view-risk-engine", label: "7. Risk Score" },
-  { view: "view-why-flagged", label: "8. XAI Reasons" },
-  { view: "view-evidence-report", label: "9. Report" },
+  { view: "view-alerts", label: "S1 · Trigger", title: "Stage 1 · Screen 3 — Alerts Queue" },
+  { view: "view-wallet-profile", label: "S2 · Profile", title: "Stage 2 · Screen 5 — Wallet Profile" },
+  { view: "view-activity", label: "S3 · Activity", title: "Stage 3 · Screen 6 — Tx Activity" },
+  { view: "view-network-graph", label: "S4 · Graph", title: "Stage 4 · Screen 7 — Network Graph" },
+  { view: "view-suspicious-path", label: "S5 · Flow", title: "Stage 5 · Screen 8 — Suspicious Path" },
+  { view: "view-ai-anomaly", label: "S6 · AI Signal", title: "Stage 6 · Screen 9 — AI / Anomaly" },
+  { view: "view-risk-engine", label: "S7 · Risk Score", title: "Stage 7 · Screen 10 — Risk Engine" },
+  { view: "view-why-flagged", label: "S8 · XAI Reasons", title: "Stage 8 · Screen 11 — Why Flagged?" },
+  { view: "view-evidence-report", label: "S9 · Report", title: "Stage 9 · Screen 12 — Evidence Report" },
 ];
 let currentViewId = "view-dashboard";
 
@@ -242,6 +242,7 @@ function renderStoryStepper() {
         type: "button",
         className: cls.join(" "),
         textContent: step.label,
+        title: step.title,
         onClick: () => switchView(step.view),
       })
     );

@@ -39,7 +39,7 @@
   --font-sans: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
 
-  --sidebar-w: 248px;
+  --sidebar-w: 264px;
   --topbar-h: 58px;
 }
 
@@ -154,6 +154,25 @@ button.nav-item:focus-visible { outline: 2px solid var(--cyan); outline-offset: 
 .nav-item-left svg { width: 15px; height: 15px; flex-shrink: 0; opacity: 0.8; display: block; }
 button.nav-item.active .nav-item-left svg { color: var(--cyan); opacity: 1; }
 .nav-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.nav-right { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.nav-stage-tag {
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+button.nav-item.active .nav-stage-tag {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--cyan);
+  background: rgba(56, 189, 248, 0.12);
+}
 
 .nav-pill { font-size: 0.61rem; font-weight: 700; padding: 1.5px 6px; border-radius: var(--radius-pill); background: rgba(148, 163, 184, 0.14); color: var(--text-secondary); flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .nav-pill.danger { background: var(--crimson-dim); color: #fca5a5; }
