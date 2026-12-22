@@ -101,13 +101,15 @@ body {
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background: linear-gradient(135deg, #0ea5e9, #6366f1);
+  background: #050a18;
   display: grid;
   place-items: center;
   color: #fff;
   box-shadow: 0 0 16px rgba(56, 189, 248, 0.3);
+  overflow: hidden;
   flex-shrink: 0;
 }
+.brand-logo-img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
 .brand-logo svg { width: 19px; height: 19px; display: block; }
 .brand-copy { min-width: 0; }
 .brand-text-top { display: flex; align-items: center; gap: 6px; font-weight: 800; font-size: 0.92rem; color: #fff; letter-spacing: 0.3px; }

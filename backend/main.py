@@ -182,6 +182,9 @@ def health():
 
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
+    ico_path = STATIC_DIR / "favicon.ico"
+    if ico_path.exists():
+        return FileResponse(str(ico_path), media_type="image/x-icon")
     icon_path = STATIC_DIR / "favicon.svg"
     if icon_path.exists():
         return FileResponse(str(icon_path), media_type="image/svg+xml")
@@ -197,6 +200,9 @@ def index():
         STATIC_DIR / "css" / "style.css",
         STATIC_DIR / "js" / "graph.js",
         STATIC_DIR / "js" / "app.js",
+        STATIC_DIR / "logo.png",
+        STATIC_DIR / "favicon.png",
+        STATIC_DIR / "favicon.ico",
         STATIC_DIR / "favicon.svg",
     ]
     version_tag = str(int(max((p.stat().st_mtime for p in asset_files if p.exists()), default=0)))
