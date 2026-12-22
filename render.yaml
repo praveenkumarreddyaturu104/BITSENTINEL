@@ -12,6 +12,10 @@ services:
         value: "8000"
       - key: ENV
         value: "production"
+      - key: REQUIRE_AUTH_FOR_REPORTS
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
       - key: AVL_ALLOWED_ORIGINS
         sync: false
       - key: AAI_ADMIN_PASSWORD

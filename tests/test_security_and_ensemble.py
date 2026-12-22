@@ -359,13 +359,16 @@ class TestSecurityAndEnsemble(unittest.TestCase):
         import tempfile
         from unittest import mock
         from backend.services import auth_service as auth_mod
+        from backend.services import database as db_mod
+        from backend.services.auth_store import auth_store
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
-            users_path = tmp_dir / "auth_users.json"
+            tmp_db = tmp_dir / "test_auth.db"
             creds_path = tmp_dir / "demo_credentials.local.txt"
             clean_env = {
                 "ENV": "production",
+                "DATABASE_URL": "",
                 "AAI_ADMIN_PASSWORD": "",
                 "AAI_ML_PASSWORD": "",
                 "AAI_XML_PASSWORD": "",
@@ -373,28 +376,35 @@ class TestSecurityAndEnsemble(unittest.TestCase):
                 "AAI_VIEWER_PASSWORD": "",
             }
             with mock.patch.dict(os.environ, clean_env, clear=False), \
+                 mock.patch.object(db_mod, "DB_PATH", tmp_db), \
                  mock.patch.object(auth_mod, "DATA_DIR", tmp_dir), \
-                 mock.patch.object(auth_mod, "AUTH_USERS_PATH", users_path), \
                  mock.patch.object(auth_mod, "DEMO_CREDS_PATH", creds_path):
-                svc = auth_mod.AuthService()
-                self.assertFalse(creds_path.exists())
-                self.assertFalse(svc.has_configured_users())
-                sess, code, _ = svc.login("ml_lead", "anything")
-                self.assertIsNone(sess)
-                self.assertEqual(code, 503)
+                auth_store.reset_init_cache()
+                try:
+                    svc = auth_mod.AuthService()
+                    self.assertFalse(creds_path.exists())
+                    self.assertFalse(svc.has_configured_users())
+                    sess, code, _ = svc.login("ml_lead", "anything")
+                    self.assertIsNone(sess)
+                    self.assertEqual(code, 503)
+                finally:
+                    auth_store.reset_init_cache()
 
     def test_prod_admin_role_can_update_and_viewer_is_read_only(self):
         import os
         import tempfile
         from unittest import mock
         from backend.services import auth_service as auth_mod
+        from backend.services import database as db_mod
+        from backend.services.auth_store import auth_store
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
-            users_path = tmp_dir / "auth_users.json"
+            tmp_db = tmp_dir / "test_auth.db"
             creds_path = tmp_dir / "demo_credentials.local.txt"
             prod_env = {
                 "ENV": "production",
+                "DATABASE_URL": "",
                 "AAI_ADMIN_PASSWORD": "TestAdminOnlyPassword1!",
                 "AAI_VIEWER_PASSWORD": "TestViewerOnlyPassword1!",
                 "AAI_ML_PASSWORD": "",
@@ -402,22 +412,26 @@ class TestSecurityAndEnsemble(unittest.TestCase):
                 "AAI_ANALYST_PASSWORD": "",
             }
             with mock.patch.dict(os.environ, prod_env, clear=False), \
+                 mock.patch.object(db_mod, "DB_PATH", tmp_db), \
                  mock.patch.object(auth_mod, "DATA_DIR", tmp_dir), \
-                 mock.patch.object(auth_mod, "AUTH_USERS_PATH", users_path), \
                  mock.patch.object(auth_mod, "DEMO_CREDS_PATH", creds_path):
-                svc = auth_mod.AuthService()
-                self.assertFalse(creds_path.exists())
-                adm, code_a, _ = svc.login("admin", "TestAdminOnlyPassword1!")
-                self.assertEqual(code_a, 200)
-                self.assertTrue(adm["can_update_model"])
-                self.assertTrue(adm["can_edit_alerts"])
-                self.assertTrue(adm["can_view_audit"])
+                auth_store.reset_init_cache()
+                try:
+                    svc = auth_mod.AuthService()
+                    self.assertFalse(creds_path.exists())
+                    adm, code_a, _ = svc.login("admin", "TestAdminOnlyPassword1!")
+                    self.assertEqual(code_a, 200)
+                    self.assertTrue(adm["can_update_model"])
+                    self.assertTrue(adm["can_edit_alerts"])
+                    self.assertTrue(adm["can_view_audit"])
 
-                vwr, code_v, _ = svc.login("viewer_demo", "TestViewerOnlyPassword1!")
-                self.assertEqual(code_v, 200)
-                self.assertFalse(vwr["can_update_model"])
-                self.assertFalse(vwr["can_edit_alerts"])
-                self.assertFalse(vwr["can_view_audit"])
+                    vwr, code_v, _ = svc.login("viewer_demo", "TestViewerOnlyPassword1!")
+                    self.assertEqual(code_v, 200)
+                    self.assertFalse(vwr["can_update_model"])
+                    self.assertFalse(vwr["can_edit_alerts"])
+                    self.assertFalse(vwr["can_view_audit"])
+                finally:
+                    auth_store.reset_init_cache()
 
     def test_retrain_blocked_in_free_tier_production(self):
         import os
@@ -460,41 +474,34 @@ class TestSecurityAndEnsemble(unittest.TestCase):
             ok_14, _ = auth_mod.validate_password_policy("ml_lead", "VeryStrongPass!99")
             self.assertTrue(ok_14)
 
-        # 2. Password hashing upgrades legacy PBKDF2 to scrypt/argon2id & stale prod env revokes user
+        # 2. Password hashing upgrades legacy PBKDF2 to scrypt/argon2id in temp SQLite store (no auth_users.json)
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
-            users_path = tmp_dir / "auth_users.json"
+            tmp_db = tmp_dir / "test_migrate.db"
             creds_path = tmp_dir / "demo_credentials.local.txt"
-            import hashlib, json
+            import hashlib
+            from backend.services import database as db_mod
+            from backend.services.auth_store import auth_store
+
             salt = b"0123456789abcdef"
             dk = hashlib.pbkdf2_hmac("sha256", b"LegacyStrongPw!1", salt, 120_000)
-            users_path.write_text(json.dumps({
-                "ml_lead": {"role": "ml_engineer", "salt": salt.hex(), "password_hash": dk.hex(), "algo": "pbkdf2_sha256$120000"}
-            }), encoding="utf-8")
-            with mock.patch.dict(os.environ, {"ENV": "development"}, clear=False), \
+            legacy_hash = f"pbkdf2_sha256$120000${salt.hex()}${dk.hex()}"
+            with mock.patch.dict(os.environ, {"ENV": "development", "DATABASE_URL": ""}, clear=False), \
+                 mock.patch.object(db_mod, "DB_PATH", tmp_db), \
                  mock.patch.object(auth_mod, "DATA_DIR", tmp_dir), \
-                 mock.patch.object(auth_mod, "AUTH_USERS_PATH", users_path), \
                  mock.patch.object(auth_mod, "DEMO_CREDS_PATH", creds_path):
-                svc = auth_mod.AuthService()
-                sess, code, _ = svc.login("ml_lead", "LegacyStrongPw!1", client_ip="10.0.0.1")
-                self.assertEqual(code, 200)
-                migrated = json.loads(users_path.read_text(encoding="utf-8"))["ml_lead"]
-                self.assertTrue(migrated["algo"] == "argon2id" or migrated["algo"].startswith("scrypt$"))
-
-            # Stale user must be revoked in prod when env vars are removed
-            with mock.patch.dict(os.environ, {
-                "ENV": "production",
-                "AAI_ADMIN_PASSWORD": "",
-                "AAI_ML_PASSWORD": "",
-                "AAI_XML_PASSWORD": "",
-                "AAI_ANALYST_PASSWORD": "",
-                "AAI_VIEWER_PASSWORD": "",
-            }, clear=False), \
-                 mock.patch.object(auth_mod, "DATA_DIR", tmp_dir), \
-                 mock.patch.object(auth_mod, "AUTH_USERS_PATH", users_path), \
-                 mock.patch.object(auth_mod, "DEMO_CREDS_PATH", creds_path):
-                svc_prod = auth_mod.AuthService()
-                self.assertFalse(svc_prod.has_configured_users())
+                auth_store.reset_init_cache()
+                try:
+                    auth_store.ensure_initialized()
+                    auth_store.seed_user_if_missing("ml_lead", legacy_hash, "ml_engineer", "2026-12-22 00:00:00 UTC")
+                    svc = auth_mod.AuthService()
+                    sess, code, _ = svc.login("ml_lead", "LegacyStrongPw!1", client_ip="10.0.0.1")
+                    self.assertEqual(code, 200)
+                    migrated = auth_store.get_user("ml_lead")
+                    self.assertTrue(migrated["password_hash"].startswith(("$argon2id$", "$scrypt$")))
+                    self.assertFalse((tmp_dir / "auth_users.json").exists())
+                finally:
+                    auth_store.reset_init_cache()
 
         # 3. Right-side X-Forwarded-For ignores spoofed leftmost IP
         scope = {

@@ -153,6 +153,14 @@ class MempoolService:
                 st["cooldown_until"] = time.monotonic() + MEMPOOL_CIRCUIT_COOLDOWN_SECONDS
                 st["requests_fail"] = int(st.get("requests_fail", 0)) + 1
 
+    def _should_trip_circuit(self, status_code: Optional[int], exc: Optional[Exception] = None) -> bool:
+        """Open provider circuit only on timeouts, connection errors, HTTP 429, or HTTP 5xx (FIX 2)."""
+        if exc is not None:
+            return isinstance(exc, (requests.exceptions.Timeout, requests.exceptions.ConnectionError, requests.exceptions.ChunkedEncodingError))
+        if status_code is None:
+            return False
+        return status_code == 429 or status_code >= 500
+
     def _fetch_json_with_failover(
         self,
         path_for_provider,
@@ -179,7 +187,8 @@ class MempoolService:
                 status, body, latency_ms = self._safe_http_get(p["base_url"], path, p["timeout"])
                 if status != 200:
                     err = f"HTTP {status}"
-                    self._record_provider(p["name"], False, latency_ms, err)
+                    if self._should_trip_circuit(status):
+                        self._record_provider(p["name"], False, latency_ms, err)
                     errors.append(f"{p['name']}: {err}")
                     continue
                 data = body.strip() if expect_text else json.loads(body)
@@ -189,7 +198,8 @@ class MempoolService:
                 return data, p["name"], latency_ms, errors
             except Exception as exc:
                 err_name = type(exc).__name__
-                self._record_provider(p["name"], False, None, err_name)
+                if self._should_trip_circuit(None, exc):
+                    self._record_provider(p["name"], False, None, err_name)
                 errors.append(f"{p['name']}: {err_name}")
 
         return None, None, None, errors
@@ -207,7 +217,10 @@ class MempoolService:
                 ok = status == 200 and body.strip().isdigit()
                 tip = int(body.strip()) if ok else None
                 err = None if ok else f"HTTP {status}"
-                self._record_provider(p["name"], ok, latency_ms, err)
+                if ok:
+                    self._record_provider(p["name"], True, latency_ms)
+                elif self._should_trip_circuit(status):
+                    self._record_provider(p["name"], False, latency_ms, err)
                 results.append({
                     "name": p["name"],
                     "base_url": p["base_url"],

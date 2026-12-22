@@ -47,7 +47,7 @@ def _require_model_engineer(request: Request, action: str) -> dict:
         auth_service.log_audit(sess["username"], sess["role"], action, "DENIED", "Cross-origin cookie request rejected (CSRF 403)")
         raise HTTPException(status_code=403, detail="Cross-origin request rejected.")
     if not sess:
-        auth_service.log_audit("anonymous", "unauthenticated", action, "DENIED", "Missing or expired session (401)")
+        auth_service.log_anon_audit(get_client_ip(request), "anonymous", "unauthenticated", action, "DENIED", "Missing or expired session (401)")
         raise HTTPException(
             status_code=401,
             detail="Authentication required. Sign in as an ML or XML/XAI engineer to update models.",
@@ -115,6 +115,7 @@ def get_model_status():
 def get_model_audit_log(
     request: Request,
     limit: int = Query(30, ge=1, le=100),
+    chain: str = Query("all", pattern="^(all|auth|anon)$"),
 ):
     sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
     if not sess:
@@ -134,7 +135,7 @@ def get_model_audit_log(
             status_code=403,
             detail="Forbidden: audit logs require Analyst, ML/XML Engineer, or Admin role.",
         )
-    return {"items": auth_service.get_audit_log(limit=limit)}
+    return {"items": auth_service.get_audit_log(limit=limit, chain=chain), "chain": chain}
 
 
 @router.get("/model/audit-log/verify")

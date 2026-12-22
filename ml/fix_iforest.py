@@ -171,7 +171,34 @@ def main():
         "legacy_test": orig_metrics.get("test", {}).get("isolation_forest", {}),
         "elapsed_sec": round(time.perf_counter() - t0, 2),
     }
-    (ENSEMBLE_DIR / "iforest_v2_metrics.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    metrics_path = ENSEMBLE_DIR / "iforest_v2_metrics.json"
+    with open(metrics_path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(summary, indent=2) + "\n")
+
+    # Refresh SHA-256 manifest entries for every file written by fix_iforest.py (LF endings)
+    from ml.integrity import MANIFEST_PATH, compute_sha256
+    if MANIFEST_PATH.exists():
+        updated = {
+            "ensemble/iforest_v2.joblib": compute_sha256(ENSEMBLE_DIR / "iforest_v2.joblib"),
+            "ensemble/iforest_v2_scores.npz": compute_sha256(ENSEMBLE_DIR / "iforest_v2_scores.npz"),
+            "ensemble/iforest_v2_metrics.json": compute_sha256(metrics_path),
+        }
+        lines = []
+        seen = set()
+        for line in MANIFEST_PATH.read_text(encoding="utf-8").splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) == 2:
+                rel = parts[1].replace("\\", "/")
+                if rel in updated:
+                    lines.append(f"{updated[rel]}  {rel}")
+                    seen.add(rel)
+                    continue
+            lines.append(line)
+        for rel, digest in updated.items():
+            if rel not in seen:
+                lines.append(f"{digest}  {rel}")
+        with open(MANIFEST_PATH, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n".join(lines) + "\n")
 
     print("=== ISOLATION FOREST FIX COMPLETE ===")
     print(f"Elapsed: {summary['elapsed_sec']}s | orientation={orientation:+d} ({orient_mode})")

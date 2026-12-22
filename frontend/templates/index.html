@@ -15,6 +15,54 @@
   <noscript>
     <div class="error-banner" role="alert">BitSentinel requires JavaScript to load live Bitcoin Mempool telemetry, interactive Cytoscape graphs, Chart.js analytics, and AAI model benchmarks.</div>
   </noscript>
+
+  <!-- Full-Screen Sign-In Starting Page -->
+  <section class="signin-gate" id="signin-gate" aria-label="BitSentinel Sign In">
+    <div class="signin-card">
+      <div class="signin-brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            <path d="m9 12 2 2 4-4"></path>
+          </svg>
+        </div>
+        <div>
+          <h1>BITSENTINEL</h1>
+          <p>AI-Powered Monitoring &amp; Analysis of Bitcoin Transaction</p>
+        </div>
+      </div>
+
+      <div class="prov-group mb-12">
+        <span class="prov-badge live">Read-Only BTC</span>
+        <span class="prov-badge replay">RBAC Protected</span>
+        <span class="prov-badge demo">CSP Strict</span>
+      </div>
+
+      <div class="error-banner" id="signin-error-banner" hidden>
+        <span id="signin-error-text">Invalid credentials.</span>
+      </div>
+
+      <form id="signin-form" autocomplete="on">
+        <div class="modal-field">
+          <label for="signin-username">Username</label>
+          <input type="text" id="signin-username" class="input mono" maxlength="64" autocomplete="username" placeholder="Enter your username" required>
+        </div>
+        <div class="modal-field">
+          <label for="signin-password">Password</label>
+          <input type="password" id="signin-password" class="input" maxlength="128" autocomplete="current-password" placeholder="Enter your password" required>
+        </div>
+        <button type="submit" class="btn btn-primary signin-submit-btn" id="btn-signin-submit">Sign In to BitSentinel</button>
+      </form>
+
+      <button type="button" class="btn btn-outline signin-guest-btn" id="btn-signin-guest">Continue in Read-Only Preview</button>
+
+      <div class="signin-divider"></div>
+      <div class="signin-footnote">
+        Authorized access only. Sessions use HttpOnly, SameSite=Strict cookies with idle timeout and server-side RBAC. Accounts are managed server-side by the platform administrator.
+      </div>
+    </div>
+  </section>
+
   <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
 
   <!-- Left Navigation Sidebar -->
@@ -249,8 +297,8 @@
         <div class="prov-group">
           <span class="prov-badge live">Live Mainnet</span>
           <span>Top strip queries Mempool API</span>
-          <span class="prov-badge demo">Demo Baseline</span>
-          <span>KPIs &amp; W-1042 case are synthetic demo data</span>
+          <span class="prov-badge demo">Demo Baseline · Sample Data</span>
+          <span>Dashboard KPIs &amp; W-1042 figures (incl. 0.91 anomaly) are curated sample data</span>
           <span class="prov-badge replay">Historical Replay</span>
           <span>AAI uses Elliptic T-30 to T-49</span>
         </div>
@@ -282,46 +330,46 @@
         </div>
         <div class="live-strip-item">
           <span class="live-strip-label">Real AI Ensemble (AAI)</span>
-          <span class="live-strip-val text-cyan" id="dash-ai-runtime">SAGE + LSTM + IFv2</span>
+          <span class="live-strip-val text-cyan" id="dash-ai-runtime">SAGE + LSTM Fusion</span>
         </div>
       </div>
 
       <!-- 7 KPI Cards -->
       <div class="kpi-grid">
         <div class="kpi-card accent-cyan">
-          <div class="kpi-label">Total Transactions</div>
+          <div class="kpi-label">Total Transactions (Sample)</div>
           <div class="kpi-value" id="kpi-total-tx">—</div>
-          <div class="kpi-sub pos">↑ 12.4% baseline</div>
+          <div class="kpi-sub pos">Sample baseline metric</div>
         </div>
         <div class="kpi-card accent-indigo">
-          <div class="kpi-label">Active Wallets</div>
+          <div class="kpi-label">Active Wallets (Sample)</div>
           <div class="kpi-value" id="kpi-active-wallets">—</div>
-          <div class="kpi-sub pos">↑ 5.2% tracked</div>
+          <div class="kpi-sub pos">Sample baseline metric</div>
         </div>
         <div class="kpi-card accent-crimson">
-          <div class="kpi-label">High-Risk Wallets</div>
+          <div class="kpi-label">High-Risk Wallets (Sample)</div>
           <div class="kpi-value crimson" id="kpi-high-risk">—</div>
-          <div class="kpi-sub neg">Priority triage</div>
+          <div class="kpi-sub neg">Sample figure</div>
         </div>
         <div class="kpi-card accent-orange">
-          <div class="kpi-label">Active Alerts</div>
+          <div class="kpi-label">Active Alerts (Sample)</div>
           <div class="kpi-value orange" id="kpi-active-alerts">—</div>
-          <div class="kpi-sub neg">Needs review</div>
+          <div class="kpi-sub neg">Sample queue count</div>
         </div>
         <div class="kpi-card accent-cyan">
-          <div class="kpi-label">Anomalies Flagged</div>
+          <div class="kpi-label">Anomalies Flagged (Sample)</div>
           <div class="kpi-value cyan" id="kpi-anomalies">—</div>
-          <div class="kpi-sub">Multi-signal</div>
+          <div class="kpi-sub">Sample multi-signal</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Avg Risk Score</div>
+          <div class="kpi-label">Avg Risk Score (Sample)</div>
           <div class="kpi-value" id="kpi-avg-risk">—</div>
-          <div class="kpi-sub">Elevated band</div>
+          <div class="kpi-sub">Sample elevated band</div>
         </div>
         <div class="kpi-card accent-emerald">
-          <div class="kpi-label">Transactions Today</div>
+          <div class="kpi-label">Transactions Today (Sample)</div>
           <div class="kpi-value" id="kpi-today-tx">—</div>
-          <div class="kpi-sub pos">↑ 14.8% volume</div>
+          <div class="kpi-sub pos">Sample +14.8% volume</div>
         </div>
       </div>
 
@@ -652,7 +700,7 @@
         <div>
           <div class="view-eyebrow">Stage 4 · Detection</div>
           <h1 class="view-title">AI / Anomaly Analysis</h1>
-          <p class="view-subtitle">Demo case anomaly score plus historical Elliptic benchmark (GraphSAGE live NumPy, audited LSTM inside Fusion, legacy IForest v1 vs fixed IForest v2).</p>
+          <p class="view-subtitle">Curated sample anomaly index for W-1042 (not computed by Isolation Forest), plus Elliptic benchmark where <strong>iforest_v2 is standalone and NOT part of the fused score</strong>.</p>
         </div>
         <button type="button" class="btn btn-indigo" data-goto-view="view-ai-lab">Explore 82,965 Real TXs →</button>
       </div>
@@ -663,7 +711,10 @@
           <div id="ai-feature-bars" class="mt-12"></div>
         </div>
         <div class="card">
-          <div class="card-title">Target Anomaly Index</div>
+          <div class="card-title">
+            <span>Target Anomaly Index</span>
+            <span class="prov-badge demo" id="ai-source-mode-badge">Sample Data</span>
+          </div>
           <div class="gauge-wrap">
             <div class="gauge-center-wrap">
               <svg class="gauge-svg" width="160" height="160" viewBox="0 0 180 180" aria-hidden="true">
@@ -770,6 +821,11 @@
           <button type="button" class="btn btn-outline" id="btn-export-json">Download JSON</button>
           <button type="button" class="btn btn-outline" id="btn-export-csv">Download Safe CSV</button>
         </div>
+      </div>
+
+      <div class="error-banner" id="report-auth-banner" hidden>
+        <span id="report-auth-text">Sign in is required to view or export forensic reports and CSV dossiers.</span>
+        <button type="button" class="btn btn-primary btn-xs" id="btn-report-signin">Sign In</button>
       </div>
 
       <div class="report-paper">
@@ -889,7 +945,7 @@
         <div>
           <div class="view-eyebrow">Advanced AI Model Lab · Restricted Governance</div>
           <h1 class="view-title">AAI</h1>
-          <p class="view-subtitle">Pure-NumPy live GraphSAGE &amp; IForest v2 inference over 82,965 transactions &amp; 94,132 edges (discrete 2-week anonymized steps T-30 to T-49).</p>
+          <p class="view-subtitle">Pure-NumPy live GraphSAGE &amp; standalone IForest v2 (NOT part of the fused score) over 82,965 transactions &amp; 94,132 edges (discrete 2-week anonymized steps T-30 to T-49).</p>
         </div>
         <span class="badge low mono" id="lab-parity-badge">Loading ensemble…</span>
       </div>

@@ -1,46 +1,41 @@
 """
 Role-Based Access Control (RBAC) & Session Security for BitSentinel AI.
 
-Hardening implemented (v2.3 audit/auth-session-hardening):
-- SEC-A01: Prefers Argon2id (argon2-cffi) when installed; falls back to Python stdlib
-  memory-hard scrypt (N=16384, r=8, p=1) instead of PBKDF2-120k, with seamless
-  verify-and-rehash migration for legacy pbkdf2_sha256$... entries on valid login.
-- SEC-A02: Password policy rejects <8 chars or trivial/username-matching passwords;
-  STRICT_PASSWORD_POLICY=true hard-enforces PASSWORD_MIN_LENGTH (default 12).
-- SEC-A03: Dual-mode sessions (HttpOnly; SameSite=Strict; Secure cookie + Bearer token)
-  with same-origin Origin/Referer CSRF check on cookie-authenticated mutations,
-  sliding idle TTL (15m), absolute TTL (60m), and per-user concurrent session cap (5).
-- SEC-A04: 3-tier persistent login throttling in SQLite (ip:user 5/m + progressive delay,
-  per-account 15/15m lockout, per-IP 20/m username-spray cap).
-- SEC-A05: Local dev bootstrap file gated by ALLOW_DEV_CRED_FILE (default true only
-  outside production) and chmod 0o600; NEVER created in production.
-- SEC-A06: Constant-time dummy KDF verification when username does not exist.
-- SEC-A07: Atomic temp-file + os.replace writes (0o600); production ALWAYS syncs
-  auth_users.json to exact env-supplied accounts (revoking removed env vars).
-- SEC-A09: Right-side X-Forwarded-For extraction honoring TRUSTED_PROXY_HOPS.
+Fixes implemented (fix/audit-findings):
+- FIX 3: Routes authenticated events to `model_audit_log` and anonymous/unauthenticated
+  events (including failed logins & 401 attempts) to a separate throttled `anon_audit_log`
+  hash chain so anonymous traffic can never evict authenticated entries.
+- FIX 4: Keeps per-(ip, user) 5/min and per-ip 20/min hard limits, and replaces the
+  username-wide hard lockout with distributed-guess progressive backoff so attackers
+  cannot lock out legitimate users signing in with the correct password from a clean IP.
+- FIX 7: Removes the legacy JSON user file dependency completely. Uses Postgres (`DATABASE_URL`,
+  TLS required, Argon2id-only hashes) or SQLite locally. Seeds accounts from
+  `AAI_*_PASSWORD` ONLY if missing at startup; never re-hashes per request. Fails closed
+  in production when DATABASE_URL is set and unreachable; warns loudly when unset.
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import logging
 import os
 import re
 import secrets
-import tempfile
 import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from fastapi import Request
 
 from backend.config import ALLOWED_ORIGINS, DATA_DIR
-from backend.services.audit_integrity import ensure_audit_chain_columns, insert_chained_audit
-from backend.services.database import get_db_connection
+from backend.services.audit_integrity import (
+    allow_anonymous_audit,
+    insert_chained_audit,
+)
+from backend.services.auth_store import auth_store
 
 try:
     from argon2 import PasswordHasher as _Argon2Hasher
@@ -53,7 +48,7 @@ except Exception:
 
 logger = logging.getLogger("bitsentinel.auth")
 
-AUTH_USERS_PATH = DATA_DIR / "auth_users.json"
+# Kept only for optional local dev bootstrap file write (never read back, never used in prod)
 DEMO_CREDS_PATH = DATA_DIR / "demo_credentials.local.txt"
 SESSION_COOKIE_NAME = "bs_session"
 
@@ -72,8 +67,9 @@ SCRYPT_P = 1
 PBKDF2_LEGACY_ITERATIONS = 120_000
 
 LOCKOUT_PAIR_PER_MIN = 5
-LOCKOUT_USER_PER_15M = 15
 LOCKOUT_IP_PER_MIN = 20
+DISTRIBUTED_BACKOFF_THRESHOLD = 10
+DISTRIBUTED_BACKOFF_MAX_SEC = 2.0
 
 _IP_SAFE_RE = re.compile(r"^[0-9a-fA-F:.]{3,45}$")
 _COMMON_WEAK_PASSWORDS = frozenset({
@@ -134,30 +130,13 @@ def _fmt_epoch_24h(epoch_ts: float) -> str:
     return datetime.fromtimestamp(epoch_ts).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _atomic_write_private(path: Path, content: str) -> None:
-    """Atomically write sensitive files with restrictive permissions (0o600 on POSIX)."""
+def _write_dev_creds_private(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    path.write_text(content, encoding="utf-8")
     try:
-        try:
-            os.chmod(tmp_name, 0o600)
-        except OSError:
-            pass
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(content)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, path)
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 
 def validate_password_policy(username: str, password: str) -> Tuple[bool, Optional[str]]:
@@ -181,60 +160,56 @@ def validate_password_policy(username: str, password: str) -> Tuple[bool, Option
     return True, None
 
 
-def _hash_password(password: str) -> Dict[str, str]:
-    """Hash with Argon2id when available, else stdlib memory-hard scrypt."""
+def _hash_password_string(password: str, *, require_argon2: bool = False) -> str:
+    """Return a single encoded hash string ($argon2id$... or $scrypt$... for local fallback)."""
     if _ARGON2 is not None:
-        return {
-            "salt": "",
-            "password_hash": _ARGON2.hash(password),
-            "algo": "argon2id",
-        }
+        return _ARGON2.hash(password)
+    if require_argon2:
+        raise RuntimeError("Argon2id (argon2-cffi) is required when storing users in Postgres.")
     salt = secrets.token_bytes(16)
     dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P, dklen=32)
-    return {
-        "salt": salt.hex(),
-        "password_hash": dk.hex(),
-        "algo": f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}",
-    }
+    return f"$scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt.hex()}${dk.hex()}"
 
 
-def _verify_password_record(password: str, rec: Dict[str, str]) -> Tuple[bool, bool]:
+def _verify_password_hash(password: str, stored_hash: str) -> Tuple[bool, bool]:
     """Return (is_valid, needs_rehash)."""
-    algo = str(rec.get("algo", "pbkdf2_sha256$120000"))
-    pw_bytes = str(password or "").encode("utf-8")
-    expected = str(rec.get("password_hash", ""))
-    salt_hex = str(rec.get("salt", ""))
+    h = str(stored_hash or "")
+    pw_str = str(password or "")
+    pw_bytes = pw_str.encode("utf-8")
 
-    if algo == "argon2id" and _ARGON2 is not None:
+    if h.startswith("$argon2id$") and _ARGON2 is not None:
         try:
-            ok = _ARGON2.verify(expected, str(password or ""))
-            return ok, bool(ok and _ARGON2.check_needs_rehash(expected))
+            ok = _ARGON2.verify(h, pw_str)
+            return ok, bool(ok and _ARGON2.check_needs_rehash(h))
         except (_Argon2Mismatch, Exception):
             return False, False
 
-    if algo.startswith("scrypt$"):
+    if h.startswith("$scrypt$"):
         try:
-            _, n_s, r_s, p_s = algo.split("$", 3)
-            salt = bytes.fromhex(salt_hex)
-            dk = hashlib.scrypt(pw_bytes, salt=salt, n=int(n_s), r=int(r_s), p=int(p_s), dklen=32)
-            ok = hmac.compare_digest(dk.hex(), expected)
+            parts = h.split("$")
+            # ["", "scrypt", N, r, p, salt_hex, dk_hex]
+            n_v, r_v, p_v, salt_hex, expected_hex = int(parts[2]), int(parts[3]), int(parts[4]), parts[5], parts[6]
+            dk = hashlib.scrypt(pw_bytes, salt=bytes.fromhex(salt_hex), n=n_v, r=r_v, p=p_v, dklen=32)
+            ok = hmac.compare_digest(dk.hex(), expected_hex)
             return ok, bool(ok and _ARGON2 is not None)
         except Exception:
             return False, False
 
-    # Legacy PBKDF2-SHA256 verification (auto-upgraded on valid login)
-    try:
-        iters = int(algo.split("$", 1)[1]) if "$" in algo else PBKDF2_LEGACY_ITERATIONS
-        salt = bytes.fromhex(salt_hex)
-        dk = hashlib.pbkdf2_hmac("sha256", pw_bytes, salt, iters)
-        ok = hmac.compare_digest(dk.hex(), expected)
-        return ok, ok
-    except Exception:
-        return False, False
+    # Legacy pbkdf2 format safeguard (salt:hex or pbkdf2_sha256$iters$salt$hex)
+    if h.startswith("pbkdf2_sha256$"):
+        try:
+            parts = h.split("$")
+            iters, salt_hex, expected_hex = int(parts[1]), parts[2], parts[3]
+            dk = hashlib.pbkdf2_hmac("sha256", pw_bytes, bytes.fromhex(salt_hex), iters)
+            ok = hmac.compare_digest(dk.hex(), expected_hex)
+            return ok, ok
+        except Exception:
+            return False, False
+    return False, False
 
 
-# Precomputed dummy record to equalize login timing on unknown usernames (SEC-A06)
-_DUMMY_RECORD: Dict[str, str] = _hash_password(secrets.token_urlsafe(18))
+# Precomputed dummy hash to equalize login timing on unknown usernames (SEC-A06)
+_DUMMY_HASH: str = _hash_password_string(secrets.token_urlsafe(18), require_argon2=False)
 
 
 def _same_origin_allowed(request: Request) -> bool:
@@ -258,55 +233,54 @@ def _same_origin_allowed(request: Request) -> bool:
 
 
 class AuthService:
-    def __init__(self):
+    def __init__(self, sleep_fn: Callable[[float], None] = time.sleep):
         self._lock = threading.Lock()
         self._sessions: Dict[str, Dict[str, Any]] = {}
-        self._init_tables()
-        self._ensure_users_file()
+        self._sleep_fn = sleep_fn
+        self._startup_check_and_seed()
 
-    def _init_tables(self) -> None:
-        ensure_audit_chain_columns()
-        conn = get_db_connection()
-        try:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS login_attempts (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    ts_epoch REAL NOT NULL,
-                    client_ip TEXT NOT NULL,
-                    username TEXT NOT NULL
+    def _startup_check_and_seed(self) -> None:
+        if auth_store.is_postgres:
+            # Production MUST fail closed if DATABASE_URL is set and unreachable (FIX 7)
+            try:
+                auth_store.ensure_initialized()
+            except Exception as exc:
+                if is_production():
+                    raise RuntimeError(f"Fail-closed: Postgres auth store unreachable ({type(exc).__name__}).") from None
+                logger.warning("Postgres auth store unreachable during dev init (%s).", type(exc).__name__)
+                return
+        else:
+            if is_production():
+                logger.warning(
+                    "DATABASE_URL is unset in production; accounts, login throttling, and audit logs "
+                    "are stored in ephemeral local SQLite and are NOT persistent across restarts."
                 )
-                """
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_login_attempts_ts ON login_attempts(ts_epoch)"
-            )
-            conn.commit()
-        finally:
-            conn.close()
+            auth_store.ensure_initialized()
 
-    def _ensure_users_file(self) -> None:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        self._seed_missing_accounts()
+
+    def _seed_missing_accounts(self) -> None:
+        """Seed accounts from AAI_*_PASSWORD ONLY if missing (never rebuild/re-hash per request)."""
+        created_at = now_utc_iso()
+        require_a2 = auth_store.is_postgres
 
         if is_production():
-            # Fail closed in production: NEVER write plaintext credentials to disk.
-            # Env vars are authoritative; removed env vars revoke stale file entries (SEC-A07).
-            env_users: Dict[str, Dict[str, str]] = {}
             for username, role, env_key in ENV_ACCOUNT_SPECS:
+                if auth_store.get_user(username) is not None:
+                    continue
                 pw = os.getenv(env_key, "")
                 if not pw:
                     continue
                 ok, reason = validate_password_policy(username, pw)
                 if not ok:
-                    logger.error("Refusing to provision account '%s': password %s.", username, reason)
+                    logger.error("Refusing to seed account '%s': password %s.", username, reason)
                     continue
-                rec = _hash_password(pw)
-                env_users[username] = {"role": role, **rec}
-            _atomic_write_private(AUTH_USERS_PATH, json.dumps(env_users, indent=2))
+                pw_hash = _hash_password_string(pw, require_argon2=require_a2)
+                auth_store.seed_user_if_missing(username, pw_hash, role, created_at)
             return
 
-        # Local development mode
-        if AUTH_USERS_PATH.exists():
+        # Local dev mode: seed defaults only if user table is empty
+        if auth_store.count_active_users() > 0:
             return
 
         dev_specs = [
@@ -316,7 +290,6 @@ class AuthService:
             ("analyst_demo", "analyst", os.getenv("AAI_ANALYST_PASSWORD") or secrets.token_urlsafe(14)),
             ("viewer_demo", "viewer", os.getenv("AAI_VIEWER_PASSWORD")),
         ]
-        users: Dict[str, Dict[str, str]] = {}
         creds_lines = [
             "# Local bootstrap accounts for BitSentinel Governance (DO NOT COMMIT)",
             "# Roles authorized to update/retrain models: admin, ml_engineer, xml_engineer, xai_engineer",
@@ -324,6 +297,7 @@ class AuthService:
             "# Override via AAI_ADMIN_PASSWORD, AAI_ML_PASSWORD, AAI_XML_PASSWORD, AAI_ANALYST_PASSWORD, AAI_VIEWER_PASSWORD",
             "",
         ]
+        wrote_any = False
         for username, role, pw in dev_specs:
             if not pw:
                 continue
@@ -331,118 +305,92 @@ class AuthService:
             if not ok:
                 logger.error("Skipping dev account '%s': password %s.", username, reason)
                 continue
-            rec = _hash_password(pw)
-            users[username] = {"role": role, **rec}
-            creds_lines.append(f"{username} | role={role} | password={pw}")
+            pw_hash = _hash_password_string(pw, require_argon2=require_a2)
+            if auth_store.seed_user_if_missing(username, pw_hash, role, created_at):
+                creds_lines.append(f"{username} | role={role} | password={pw}")
+                wrote_any = True
 
-        _atomic_write_private(AUTH_USERS_PATH, json.dumps(users, indent=2))
         allow_dev_file = os.getenv("ALLOW_DEV_CRED_FILE", "true").lower() == "true"
-        if allow_dev_file and not (os.getenv("AAI_ML_PASSWORD") and os.getenv("AAI_XML_PASSWORD")):
-            _atomic_write_private(DEMO_CREDS_PATH, "\n".join(creds_lines) + "\n")
+        if wrote_any and allow_dev_file and not (os.getenv("AAI_ML_PASSWORD") and os.getenv("AAI_XML_PASSWORD")):
+            _write_dev_creds_private(DEMO_CREDS_PATH, "\n".join(creds_lines) + "\n")
 
     def has_configured_users(self) -> bool:
         try:
-            return len(self._load_users()) > 0
+            return auth_store.count_active_users() > 0
         except Exception:
             return False
 
-    def _load_users(self) -> Dict[str, Dict[str, str]]:
-        self._ensure_users_file()
-        try:
-            data = json.loads(AUTH_USERS_PATH.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except Exception:
-            return {}
+    def disable_user(self, username: str) -> bool:
+        uname = str(username or "").strip().lower()
+        ok = auth_store.set_user_active(uname, False)
+        if ok:
+            self.revoke_user_sessions(uname)
+        return ok
 
-    def _save_users_atomic(self, users: Dict[str, Dict[str, str]]) -> None:
-        _atomic_write_private(AUTH_USERS_PATH, json.dumps(users, indent=2))
+    def reset_user_password(self, username: str, new_password: str) -> bool:
+        uname = str(username or "").strip().lower()
+        pw_hash = _hash_password_string(new_password, require_argon2=auth_store.is_postgres)
+        ok = auth_store.update_password_hash(uname, pw_hash, invalidate_sessions=True)
+        if ok:
+            self.revoke_user_sessions(uname)
+        return ok
 
-    def _check_and_prune_lockouts(self, client_ip: str, uname: str) -> Tuple[bool, int]:
-        """3-tier persistent throttling: pair/1m, ip/1m (spray), user/15m (lockout)."""
-        now_ts = time.time()
-        conn = get_db_connection()
-        try:
-            conn.execute("DELETE FROM login_attempts WHERE ts_epoch < ?", (now_ts - 900.0,))
-            conn.commit()
-            pair_cnt = conn.execute(
-                "SELECT COUNT(*) FROM login_attempts WHERE client_ip = ? AND username = ? AND ts_epoch >= ?",
-                (client_ip, uname, now_ts - 60.0),
-            ).fetchone()[0]
-            if pair_cnt >= LOCKOUT_PAIR_PER_MIN:
-                return False, 60
-            ip_cnt = conn.execute(
-                "SELECT COUNT(*) FROM login_attempts WHERE client_ip = ? AND ts_epoch >= ?",
-                (client_ip, now_ts - 60.0),
-            ).fetchone()[0]
-            if ip_cnt >= LOCKOUT_IP_PER_MIN:
-                return False, 60
-            user_cnt = conn.execute(
-                "SELECT COUNT(*) FROM login_attempts WHERE username = ? AND ts_epoch >= ?",
-                (uname, now_ts - 900.0),
-            ).fetchone()[0]
-            if user_cnt >= LOCKOUT_USER_PER_15M:
-                return False, 900
-            return True, 0
-        finally:
-            conn.close()
+    def revoke_user_sessions(self, username: str) -> int:
+        uname = str(username or "").strip().lower()
+        removed = 0
+        with self._lock:
+            keys = [k for k, v in self._sessions.items() if v["username"] == uname]
+            for k in keys:
+                self._sessions.pop(k, None)
+                removed += 1
+        return removed
 
-    def _record_failed_login(self, client_ip: str, uname: str) -> None:
-        conn = get_db_connection()
-        try:
-            conn.execute(
-                "INSERT INTO login_attempts (ts_epoch, client_ip, username) VALUES (?, ?, ?)",
-                (time.time(), str(client_ip)[:45], str(uname)[:64]),
-            )
-            conn.commit()
-        finally:
-            conn.close()
-
-    def _clear_pair_failures(self, client_ip: str, uname: str) -> None:
-        conn = get_db_connection()
-        try:
-            conn.execute(
-                "DELETE FROM login_attempts WHERE client_ip = ? AND username = ?",
-                (str(client_ip)[:45], str(uname)[:64]),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+    def compute_distributed_delay(self, user_fail_count: int) -> float:
+        """Progressive backoff slowing distributed guessing WITHOUT locking out valid logins (FIX 4)."""
+        if user_fail_count < DISTRIBUTED_BACKOFF_THRESHOLD:
+            return 0.0
+        extra = (user_fail_count - DISTRIBUTED_BACKOFF_THRESHOLD + 1) * 0.25
+        return min(DISTRIBUTED_BACKOFF_MAX_SEC, extra)
 
     def login(self, username: str, password: str, client_ip: str = "local") -> Tuple[Optional[Dict[str, Any]], int, str]:
         uname = str(username or "").strip().lower()[:64]
-        allowed, retry_after = self._check_and_prune_lockouts(client_ip, uname)
-        if not allowed:
-            return None, 429, f"Too many failed login attempts. Retry after {retry_after} seconds."
+        pair_cnt, ip_cnt, user_cnt = auth_store.get_failure_counts(client_ip, uname)
 
-        users = self._load_users()
-        if not users:
-            self.log_audit(uname or "unknown", "unauthenticated", "login", "DENIED", "No accounts configured in server environment")
+        # Keep hard limits ONLY per (ip, user) and per-ip (spray protection) — NO username-wide hard lockout (FIX 4)
+        if pair_cnt >= LOCKOUT_PAIR_PER_MIN:
+            return None, 429, "Too many failed login attempts. Retry after 60 seconds."
+        if ip_cnt >= LOCKOUT_IP_PER_MIN:
+            return None, 429, "Too many failed login attempts from this IP. Retry after 60 seconds."
+
+        delay = self.compute_distributed_delay(user_cnt)
+        if delay > 0.0:
+            self._sleep_fn(delay)
+
+        if auth_store.count_active_users() == 0:
+            self.log_anon_audit(client_ip, uname or "unknown", "unauthenticated", "login", "DENIED", "No accounts configured")
             return None, 503, "Authentication accounts are not configured on this server."
 
-        rec = users.get(uname)
-        if not rec:
-            # Equalize latency on unknown usernames (SEC-A06)
-            _verify_password_record(password, _DUMMY_RECORD)
-            self._record_failed_login(client_ip, uname or "unknown")
-            self.log_audit(uname or "unknown", "unauthenticated", "login", "DENIED", "Invalid credentials")
+        rec = auth_store.get_user(uname)
+        if not rec or not rec.get("active", True):
+            _verify_password_hash(password, _DUMMY_HASH)
+            auth_store.record_failed_login(client_ip, uname or "unknown")
+            self.log_anon_audit(client_ip, uname or "unknown", "unauthenticated", "login", "DENIED", "Invalid credentials")
             return None, 401, "Invalid username or password."
 
-        valid, needs_rehash = _verify_password_record(password, rec)
+        valid, needs_rehash = _verify_password_hash(password, rec["password_hash"])
         if not valid:
-            self._record_failed_login(client_ip, uname)
-            self.log_audit(uname, rec.get("role", "unauthenticated"), "login", "DENIED", "Invalid credentials")
+            auth_store.record_failed_login(client_ip, uname)
+            self.log_anon_audit(client_ip, uname, "unauthenticated", "login", "DENIED", "Invalid credentials")
             return None, 401, "Invalid username or password."
 
-        # Transparently upgrade legacy PBKDF2 / scrypt hashes on valid login (SEC-A01)
         if needs_rehash:
             try:
-                new_rec = _hash_password(password)
-                users[uname] = {"role": rec["role"], **new_rec}
-                self._save_users_atomic(users)
+                new_hash = _hash_password_string(password, require_argon2=auth_store.is_postgres)
+                auth_store.update_password_hash(uname, new_hash, invalidate_sessions=False)
             except Exception:
-                logger.warning("Password hash migration deferred for '%s'.", uname)
+                logger.warning("Password hash upgrade deferred for '%s'.", uname)
 
-        self._clear_pair_failures(client_ip, uname)
+        auth_store.clear_pair_failures(client_ip, uname)
 
         token = secrets.token_urlsafe(32)
         role = rec["role"]
@@ -456,6 +404,7 @@ class AuthService:
             "can_update_model": role in ALLOWED_MODEL_EDITOR_ROLES,
             "can_edit_alerts": role in ALLOWED_ALERT_EDITOR_ROLES,
             "can_view_audit": role in ALLOWED_AUDIT_VIEWER_ROLES,
+            "issued_at": now_ts,
             "created_at_24h": _fmt_epoch_24h(now_ts),
             "last_active_at": now_ts,
             "idle_expires_at": idle_exp,
@@ -471,7 +420,6 @@ class AuthService:
             for k in expired:
                 self._sessions.pop(k, None)
 
-            # Enforce per-user concurrent session cap so one account cannot evict others (SEC-A03)
             user_tokens = [k for k, v in self._sessions.items() if v["username"] == uname]
             while len(user_tokens) >= MAX_SESSIONS_PER_USER:
                 oldest_u = min(user_tokens, key=lambda k: self._sessions[k]["last_active_at"])
@@ -497,6 +445,20 @@ class AuthService:
             if sess["expires_at"] <= now_ts or sess["idle_expires_at"] <= now_ts:
                 self._sessions.pop(token, None)
                 return None
+            uname = sess["username"]
+            issued_at = float(sess.get("issued_at", 0.0))
+
+        # Verify user has not been disabled or password-reset since session issuance (FIX 7)
+        user_rec = auth_store.get_user(uname)
+        if not user_rec or not user_rec.get("active", True) or issued_at < float(user_rec.get("session_invalid_before", 0.0)):
+            with self._lock:
+                self._sessions.pop(token, None)
+            return None
+
+        with self._lock:
+            sess = self._sessions.get(token)
+            if not sess:
+                return None
             sess["last_active_at"] = now_ts
             sess["idle_expires_at"] = min(sess["expires_at"], now_ts + SESSION_IDLE_TTL_SECONDS)
             return {
@@ -515,7 +477,6 @@ class AuthService:
         return None
 
     def get_session_from_request(self, request: Request, enforce_csrf: bool = False) -> Tuple[Optional[Dict[str, Any]], bool]:
-        """Return (session, csrf_failed). Cookie-authenticated mutations require same-origin."""
         auth_header = request.headers.get("authorization")
         if auth_header and auth_header.startswith("Bearer "):
             tok = auth_header[7:].strip()
@@ -548,23 +509,27 @@ class AuthService:
         return revoked
 
     def log_audit(self, actor: str, role: str, action: str, outcome: str, details: str = "") -> None:
-        insert_chained_audit(now_24h(), actor, role, action, outcome, details)
+        """Authenticated audit chain ONLY (never evicted by anonymous events)."""
+        insert_chained_audit(now_24h(), actor, role, action, outcome, details, is_anon=False)
 
-    def get_audit_log(self, limit: int = 40) -> List[Dict[str, Any]]:
-        conn = get_db_connection()
-        try:
-            rows = conn.execute(
-                """
-                SELECT id, timestamp_24h, actor, role, action, outcome, details
-                FROM model_audit_log
-                ORDER BY id DESC
-                LIMIT ?
-                """,
-                (max(1, min(100, int(limit))),),
-            ).fetchall()
-            return [dict(r) for r in rows]
-        finally:
-            conn.close()
+    def log_anon_audit(
+        self,
+        client_ip: str,
+        actor: str,
+        role: str,
+        action: str,
+        outcome: str,
+        details: str = "",
+        target: str = "",
+    ) -> bool:
+        """Throttled anonymous/unauthenticated audit chain (separate hash chain & row cap)."""
+        if not allow_anonymous_audit(client_ip, action, target):
+            return False
+        insert_chained_audit(now_24h(), actor, role, action, outcome, details, is_anon=True, client_ip=client_ip)
+        return True
+
+    def get_audit_log(self, limit: int = 40, chain: str = "all") -> List[Dict[str, Any]]:
+        return auth_store.get_audit_log(limit=limit, chain=chain)
 
 
 auth_service = AuthService()

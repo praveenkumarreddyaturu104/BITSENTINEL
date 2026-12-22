@@ -589,6 +589,42 @@ button.cell-link:hover { text-decoration: underline; }
 .toast.error { border-color: rgba(239, 68, 68, 0.55); color: #fecaca; }
 .toast.success { border-color: rgba(16, 185, 129, 0.55); color: #a7f3d0; }
 
+/* ============================================================================
+   SIGN-IN STARTING PAGE GATE
+   ============================================================================ */
+.signin-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background:
+    radial-gradient(ellipse 65% 50% at 18% 12%, rgba(56, 189, 248, 0.14), transparent 60%),
+    radial-gradient(ellipse 55% 45% at 82% 88%, rgba(99, 102, 241, 0.14), transparent 60%),
+    linear-gradient(rgba(148, 163, 184, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.03) 1px, transparent 1px),
+    var(--bg-canvas);
+  background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px, 100% 100%;
+  overflow-y: auto;
+}
+.signin-card {
+  width: 100%;
+  max-width: 430px;
+  background: rgba(9, 16, 30, 0.96);
+  border: 1px solid var(--border-accent);
+  border-radius: 16px;
+  padding: 28px 26px;
+  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.signin-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.signin-brand h1 { font-size: 1.25rem; font-weight: 800; color: #fff; letter-spacing: 0.3px; }
+.signin-brand p { font-size: 0.76rem; color: var(--text-secondary); }
+.signin-divider { height: 1px; background: var(--border); margin: 16px 0; }
+.signin-submit-btn { width: 100%; padding: 10px 14px; font-size: 0.86rem; }
+.signin-guest-btn { width: 100%; margin-top: 9px; }
+.signin-footnote { font-size: 0.71rem; color: var(--text-muted); margin-top: 14px; line-height: 1.45; }
+
 /* Helpers */
 .empty-state { text-align: center; padding: 24px 12px; color: var(--text-muted); font-size: 0.82rem; }
 .text-muted { color: var(--text-muted); }

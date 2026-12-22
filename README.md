@@ -27,7 +27,7 @@ Every screen explicitly labels the source of its numbers:
 11. **Why Flagged? (XAI)** — Evidence-linked reason cards.
 12. **Evidence & Report** — Aligned JSON, server-side formula-safe CSV (`/api/v1/report/{id}/csv`), and printable PDF dossier with disclaimer & provenance.
 13. **Live Mempool API** — Provider failover health (`OK / Fail / Fallback`), live TX/address lookup, paginated address history, malformed-JSON guards.
-14. **AAI (Advanced AI Model Lab)** — Pure-NumPy live `GraphSAGE` (parity `Val 568/568`, `Test 695/695`), leak-free `Isolation Forest v2` (`169` features, Test ROC `0.8430`), audited `LSTM` checkpoint context, empirical calibration curve (Brier `0.0512`, ECE `0.0457`), historical model comparison, and RBAC governance panel.
+14. **AAI (Advanced AI Model Lab)** — Pure-NumPy live `GraphSAGE` (parity `Val 568/568`, `Test 695/695`), audited `LSTM` inside Logistic Fusion, **standalone `iforest_v2` (NOT part of the fused score; `169` features, Test ROC `0.8430`)**, empirical calibration curve (Brier `0.0512`, ECE `0.0457`), historical model comparison, and RBAC governance panel.
 
 ---
 

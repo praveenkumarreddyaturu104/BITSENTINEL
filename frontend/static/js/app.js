@@ -261,15 +261,49 @@ function renderStoryStepper() {
   }
 }
 
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
   wireUIEvents();
-  loadGlobalStats();
-  loadTopWalletsTable();
-  loadAlerts();
-  loadTargetWallet(window.currentTargetWallet);
-  loadMempoolOverview(true);
-  loadEnsembleStatus(true);
+  await checkExistingSessionAndStart();
 });
+
+async function checkExistingSessionAndStart() {
+  try {
+    const res = await fetch("/api/v1/auth/me", { credentials: "same-origin" });
+    if (res.ok) {
+      authSession = await res.json();
+      updateRbacUI();
+      hideSignInGate();
+      loadWorkspaceData();
+      return;
+    }
+  } catch (_) {}
+  showSignInGate();
+}
+
+function showSignInGate() {
+  const gate = document.getElementById("signin-gate");
+  if (gate) gate.hidden = false;
+  hideErrorBanner("signin-error-banner");
+}
+
+function hideSignInGate() {
+  const gate = document.getElementById("signin-gate");
+  if (gate) gate.hidden = true;
+}
+
+let workspaceBooted = false;
+function loadWorkspaceData() {
+  if (!workspaceBooted) {
+    workspaceBooted = true;
+    loadGlobalStats();
+    loadTopWalletsTable();
+    loadTargetWallet(window.currentTargetWallet);
+    loadMempoolOverview(true);
+    loadEnsembleStatus(true);
+  }
+  loadAlerts();
+  if (authSession?.can_view_audit) loadModelAuditLog();
+}
 
 function wireUIEvents() {
   // Sidebar navigation
@@ -327,6 +361,38 @@ function wireUIEvents() {
 
   const topAuthBtn = document.getElementById("topbar-auth-btn");
   if (topAuthBtn) topAuthBtn.addEventListener("click", openAuthModal);
+
+  const signinForm = document.getElementById("signin-form");
+  if (signinForm) {
+    signinForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const uEl = document.getElementById("signin-username");
+      const pEl = document.getElementById("signin-password");
+      const username = uEl ? uEl.value.trim() : "";
+      const password = pEl ? pEl.value : "";
+      if (!username || !password) {
+        showErrorBanner("signin-error-banner", "signin-error-text", "Enter both username and password.");
+        return;
+      }
+      hideErrorBanner("signin-error-banner");
+      const ok = await performLogin(username, password, { showInlineBanner: true });
+      if (ok) {
+        if (pEl) pEl.value = "";
+        hideSignInGate();
+        loadWorkspaceData();
+      }
+    });
+  }
+  const guestBtn = document.getElementById("btn-signin-guest");
+  if (guestBtn) {
+    guestBtn.addEventListener("click", () => {
+      hideSignInGate();
+      loadWorkspaceData();
+      showToast("Read-only preview enabled — sign in to triage alerts or export reports.", "info");
+    });
+  }
+  const repSignBtn = document.getElementById("btn-report-signin");
+  if (repSignBtn) repSignBtn.addEventListener("click", openAuthModal);
 
   const alertsSignInBtn = document.getElementById("btn-alerts-signin");
   if (alertsSignInBtn) alertsSignInBtn.addEventListener("click", openAuthModal);
@@ -890,7 +956,7 @@ async function saveFeedbackModal() {
 }
 
 async function updateAlertStatus(alertId, newStatus) {
-  if (!authToken) {
+  if (!authSession) {
     showToast("Sign in as an Analyst, ML/XML Engineer, or Admin to update alerts.", "error");
     openAuthModal();
     renderAlertsTables();
@@ -912,7 +978,7 @@ async function updateAlertStatus(alertId, newStatus) {
 }
 
 async function submitAlertFeedback(alertId, feedback, note = "") {
-  if (!authToken) {
+  if (!authSession) {
     showToast("Sign in to submit alert feedback.", "error");
     openAuthModal();
     renderAlertsTables();
@@ -1149,6 +1215,12 @@ function updateAIAnomalyDashboard(r) {
     badge.textContent = s >= 0.8 ? "Highly Anomalous" : s >= 0.55 ? "Elevated Anomaly" : "Normal Range";
     badge.className = `badge mt-12 ${s >= 0.8 ? "critical" : s >= 0.55 ? "medium" : "low"}`;
   }
+  const modeBadge = document.getElementById("ai-source-mode-badge");
+  if (modeBadge) {
+    const isSample = r.source_mode === "curated_demo_fixture" || r.target_id === "W-1042";
+    modeBadge.textContent = isSample ? "Curated Sample Data" : "Dynamic Wallet Score";
+    modeBadge.className = `prov-badge ${isSample ? "demo" : "replay"}`;
+  }
 
   const container = document.getElementById("ai-feature-bars");
   if (!container) return;
@@ -1339,6 +1411,7 @@ async function loadSuspiciousPath(walletId) {
 async function loadEvidenceReport(walletId) {
   try {
     const r = await apiFetch(`/api/v1/report/${encodeURIComponent(walletId)}`);
+    hideErrorBanner("report-auth-banner");
     setText("rep-target-id", r.target_id);
     setText("rep-risk-score", r.risk_assessment.risk_score);
     setText("rep-anomaly-score", Number(r.risk_assessment.anomaly_score).toFixed(2));
@@ -1396,7 +1469,12 @@ async function loadEvidenceReport(walletId) {
       }
     }
   } catch (err) {
-    showToast(`Failed to load report: ${err.message}`, "error");
+    if (err.status === 401) {
+      showErrorBanner("report-auth-banner", "report-auth-text", "Sign in required to view forensic reports, dossiers, and CSV exports.");
+      showToast("Sign in required to view this forensic report.", "error");
+    } else {
+      showToast(`Failed to load report: ${err.message}`, "error");
+    }
   }
 }
 
@@ -1404,10 +1482,16 @@ async function exportReportJSON() {
   const id = window.currentTargetWallet || "W-1042";
   try {
     const data = await apiFetch(`/api/v1/report/${encodeURIComponent(id)}`);
+    hideErrorBanner("report-auth-banner");
     downloadBlob(JSON.stringify(data, null, 2), "application/json", `forensic_report_${sanitizeFilename(id)}.json`);
     showToast(`Exported forensic_report_${sanitizeFilename(id)}.json`, "success");
   } catch (err) {
-    showToast(`JSON export failed: ${err.message}`, "error");
+    if (err.status === 401) {
+      showErrorBanner("report-auth-banner", "report-auth-text", "Sign in required to export JSON forensic reports.");
+      openAuthModal();
+    } else {
+      showToast(`JSON export failed: ${err.message}`, "error");
+    }
   }
 }
 
@@ -1419,7 +1503,14 @@ async function exportReportCSV() {
       headers.Authorization = `Bearer ${authToken}`;
     }
     const res = await fetch(`/api/v1/report/${encodeURIComponent(id)}/csv?limit=100`, { headers });
+    if (res.status === 401) {
+      showErrorBanner("report-auth-banner", "report-auth-text", "Sign in required to export CSV forensic reports.");
+      showToast("Sign in required to export CSV reports.", "error");
+      openAuthModal();
+      return;
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    hideErrorBanner("report-auth-banner");
     const csvText = await res.text();
     downloadBlob(csvText, "text/csv;charset=utf-8", `transactions_${sanitizeFilename(id)}.csv`);
     showToast(`Exported server-sanitized CSV for ${id}`, "success");
@@ -2058,7 +2149,7 @@ function renderArchitectureSummary(summary) {
   const tiles = [
     ["GraphSAGE (Live / Cached NumPy)", "LIVE", "low", summary.graphsage_role],
     ["LSTM (Seq=5)", "PRECOMPUTED", "info", summary.lstm_role],
-    ["Isolation Forest v2 (169f)", "FIXED", "low", summary.iforest_v2_role],
+    ["Isolation Forest v2 (169f)", "STANDALONE", "medium", summary.iforest_v2_role],
     ["Legacy Isolation Forest (99f)", "DEPRECATED", "critical", summary.iforest_legacy_role],
     ["Logistic Fusion Meta-Learner", "NUMPY", "info", summary.fusion_role],
     ["Drift, Imbalance & Calibration", "CAVEAT", "medium", `${summary.temporal_drift_note} ${summary.calibration_note}`],
@@ -2126,7 +2217,7 @@ async function handleModalLogin() {
   }
 }
 
-async function performLogin(username, password) {
+async function performLogin(username, password, opts = {}) {
   try {
     const res = await apiFetch("/api/v1/auth/login", {
       method: "POST",
@@ -2135,8 +2226,12 @@ async function performLogin(username, password) {
     });
     authToken = res.token;
     authSession = res;
+    hideErrorBanner("signin-error-banner");
+    hideErrorBanner("report-auth-banner");
     updateRbacUI();
     renderAlertsTables();
+    loadAlerts();
+    if (currentViewId === "view-evidence-report") loadEvidenceReport(window.currentTargetWallet);
     if (res.can_view_audit) loadModelAuditLog();
     showToast(
       res.can_update_model
@@ -2148,6 +2243,9 @@ async function performLogin(username, password) {
     );
     return true;
   } catch (err) {
+    if (opts.showInlineBanner) {
+      showErrorBanner("signin-error-banner", "signin-error-text", err.message);
+    }
     showToast(`Sign-in failed: ${err.message}`, "error");
     return false;
   }
@@ -2214,23 +2312,26 @@ async function handleRbacLogin() {
 
 async function handleRbacLogout() {
   try {
-    if (authToken) {
-      await fetch("/api/v1/auth/logout", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
-    }
+    const headers = {};
+    if (authToken) headers.Authorization = `Bearer ${authToken}`;
+    await fetch("/api/v1/auth/logout", {
+      method: "POST",
+      headers,
+      credentials: "same-origin",
+    });
   } catch (_) {}
   authToken = null;
   authSession = null;
   updateRbacUI();
   renderAlertsTables();
+  loadAlerts();
   loadModelAuditLog();
-  showToast("Signed out — privileged controls locked.", "info");
+  showSignInGate();
+  showToast("Signed out — returned to Sign In page.", "info");
 }
 
 async function handleUpdateThresholds() {
-  if (!authToken) {
+  if (!authSession) {
     showToast("Sign in as an ML or XML/XAI engineer first.", "error");
     return;
   }
@@ -2239,10 +2340,7 @@ async function handleUpdateThresholds() {
   try {
     const res = await apiFetch("/api/v1/model/thresholds", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${authToken}`,
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ thr_medium: medVal, thr_high: highVal }),
     });
     setText("lab-thresholds-meta", `thr_medium=${res.thr_medium.toFixed(4)} · thr_high=${res.thr_high.toFixed(4)} · updated ${res.updated_at_24h}`);
@@ -2255,7 +2353,7 @@ async function handleUpdateThresholds() {
 }
 
 async function handleRetrainIforest() {
-  if (!authToken) {
+  if (!authSession) {
     showToast("Sign in as an ML or XML/XAI engineer first.", "error");
     return;
   }
@@ -2265,7 +2363,6 @@ async function handleRetrainIforest() {
   try {
     const res = await apiFetch("/api/v1/model/retrain-iforest", {
       method: "POST",
-      headers: { Authorization: `Bearer ${authToken}` },
     });
     showToast(`IForest v2 retrained at ${res.timestamp_24h} by ${res.triggered_by}`, "success");
     state.ensembleLoaded = false;
@@ -2282,7 +2379,7 @@ async function handleRetrainIforest() {
 async function loadModelAuditLog() {
   const tbody = document.getElementById("rbac-audit-body");
   if (!tbody) return;
-  if (!authToken || !authSession?.can_view_audit) {
+  if (!authSession?.can_view_audit) {
     clear(tbody);
     tbody.appendChild(el("tr", {}, el("td", { className: "empty-state", textContent: "Sign in as Analyst, ML/XML Engineer, or Admin to view governance audit logs." })));
     return;
@@ -2325,8 +2422,8 @@ function openSecurityModal() {
 
   const checks = [
     ["Strict Content-Security-Policy & HSTS", "script-src 'self' with vendored Chart.js & Cytoscape.js (zero CDN risk). HSTS enforced on HTTPS / production deployments; /docs disabled in production."],
-    ["Fail-Closed Server-Side Auth & RBAC", "Salted PBKDF2-SHA256 (120k iters), hmac.compare_digest, 30m in-memory CSPRNG sessions. Roles: admin, ml_engineer, xml_engineer, analyst, viewer. Production never writes credential files."],
-    ["Protected Mutations & Audit Trail", "Alert status updates, analyst feedback, model threshold changes, retraining, and audit log reads all require server-side auth & RBAC with persistent 24h SQLite audit logging."],
+    ["Fail-Closed Server-Side Auth & RBAC", "Argon2id hashing (scrypt fallback locally), HttpOnly SameSite=Strict cookies + CSRF check, 15m idle / 60m max TTL. Postgres (TLS required) via DATABASE_URL with SQLite local fallback. Roles: admin, ml_engineer, xml_engineer, analyst, viewer."],
+    ["Dual Hash-Chained Audit Trail", "Authenticated actions and throttled anonymous/unauthenticated events live in separate SHA-256 hash chains with independent caps so anonymous floods cannot evict security audit entries."],
     ["Zero-XSS DOM Architecture", "All dynamic views built via textContent / DOM APIs with zero inline event handlers or raw innerHTML."],
     ["Sandboxed PyTorch .pt Loader", "sage.pt and lstm.pt parsed through an allowlisted SafeUnpickler blocking arbitrary pickle execution."],
     ["SSRF-Hardened Mempool Proxy", "Only hardcoded HTTPS origins (mempool.emzy.de, blockstream.info, mempool.space) with regex input checks, no redirects, 2 MB cap, and provider health counters."],

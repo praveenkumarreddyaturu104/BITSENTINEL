@@ -43,7 +43,7 @@ def _require_alert_editor(request: Request, action: str) -> dict:
         auth_service.log_audit(sess["username"], sess["role"], action, "DENIED", "Cross-origin cookie request rejected (CSRF 403)")
         raise HTTPException(status_code=403, detail="Cross-origin request rejected.")
     if not sess:
-        auth_service.log_audit("anonymous", "unauthenticated", action, "DENIED", "Missing or expired session (401)")
+        auth_service.log_anon_audit(get_client_ip(request), "anonymous", "unauthenticated", action, "DENIED", "Missing or expired session (401)")
         raise HTTPException(
             status_code=401,
             detail="Authentication required. Sign in as an Analyst, ML/XML Engineer, or Admin to modify alerts.",
@@ -113,9 +113,11 @@ def get_global_stats():
 
 @router.get("/alerts", response_model=List[AlertItem])
 def list_alerts(
+    request: Request,
     status: Optional[str] = Query(None, pattern="^(All|New|Reviewing|Investigating|Resolved)$"),
     severity: Optional[str] = Query(None, pattern="^(All|CRITICAL|HIGH|MEDIUM|LOW|Critical|High|Medium|Low)$"),
 ):
+    sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
@@ -135,8 +137,13 @@ def list_alerts(
 
         query += " ORDER BY risk_score DESC"
         cursor.execute(query, params)
-        rows = cursor.fetchall()
-        return [dict(r) for r in rows]
+        rows = [dict(r) for r in cursor.fetchall()]
+        if sess is None:
+            # Hide internal analyst identifiers and free-text notes from anonymous callers (FIX 5)
+            for row in rows:
+                row["updated_by"] = None
+                row["feedback_note"] = ""
+        return rows
     finally:
         conn.close()
 
@@ -236,14 +243,10 @@ def get_investigation_dossier(
     sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
     if require_auth_for_reports() and not sess:
         raise HTTPException(status_code=401, detail="Authentication required to access investigation dossiers.")
-    if sess or allow_anonymous_audit(get_client_ip(request), "view_investigation", wallet_id):
-        auth_service.log_audit(
-            sess["username"] if sess else "public_readonly",
-            sess["role"] if sess else "anonymous",
-            "view_investigation",
-            "ALLOWED",
-            f"Dossier accessed for {wallet_id}",
-        )
+    if sess:
+        auth_service.log_audit(sess["username"], sess["role"], "view_investigation", "ALLOWED", f"Dossier accessed for {wallet_id}")
+    else:
+        auth_service.log_anon_audit(get_client_ip(request), "public_readonly", "anonymous", "view_investigation", "ALLOWED", f"Dossier accessed for {wallet_id}", target=wallet_id)
 
     conn = get_db_connection()
     try:
@@ -287,14 +290,10 @@ def get_evidence_report(
     sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
     if require_auth_for_reports() and not sess:
         raise HTTPException(status_code=401, detail="Authentication required to access forensic reports.")
-    if sess or allow_anonymous_audit(get_client_ip(request), "view_report", wallet_id):
-        auth_service.log_audit(
-            sess["username"] if sess else "public_readonly",
-            sess["role"] if sess else "anonymous",
-            "view_report",
-            "ALLOWED",
-            f"Report compiled for {wallet_id}",
-        )
+    if sess:
+        auth_service.log_audit(sess["username"], sess["role"], "view_report", "ALLOWED", f"Report compiled for {wallet_id}")
+    else:
+        auth_service.log_anon_audit(get_client_ip(request), "public_readonly", "anonymous", "view_report", "ALLOWED", f"Report compiled for {wallet_id}", target=wallet_id)
 
     conn = get_db_connection()
     try:
@@ -431,14 +430,10 @@ def export_report_csv_server(
     sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
     if require_auth_for_reports() and not sess:
         raise HTTPException(status_code=401, detail="Authentication required to export CSV reports.")
-    if sess or allow_anonymous_audit(get_client_ip(request), "export_report_csv", wallet_id):
-        auth_service.log_audit(
-            sess["username"] if sess else "public_readonly",
-            sess["role"] if sess else "anonymous",
-            "export_report_csv",
-            "ALLOWED",
-            f"Formula-safe CSV exported for {wallet_id} ({len(rows)} rows)",
-        )
+    if sess:
+        auth_service.log_audit(sess["username"], sess["role"], "export_report_csv", "ALLOWED", f"Formula-safe CSV exported for {wallet_id} ({len(rows)} rows)")
+    else:
+        auth_service.log_anon_audit(get_client_ip(request), "public_readonly", "anonymous", "export_report_csv", "ALLOWED", f"Formula-safe CSV exported for {wallet_id} ({len(rows)} rows)", target=wallet_id)
 
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")

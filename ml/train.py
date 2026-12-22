@@ -74,9 +74,10 @@ def train_and_export_models():
         "dataset_rows": int(len(df)),
         "note": "Synthetic 60-wallet demo baseline with no holdout split; real evaluation lives in models/ensemble/iforest_v2_metrics.json.",
     }
-    (MODELS_DIR / "baseline_metrics.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    with open(MODELS_DIR / "baseline_metrics.json", "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(meta, indent=2) + "\n")
 
-    # Refresh manifest entries for baseline artifacts when retrained deliberately
+    # Refresh manifest entries for baseline artifacts when retrained deliberately (LF endings)
     from ml.integrity import MANIFEST_PATH, compute_sha256
     if MANIFEST_PATH.exists():
         lines = []
@@ -91,7 +92,8 @@ def train_and_export_models():
                 lines.append(f"{updated[rel]}  {rel}")
             else:
                 lines.append(line)
-        MANIFEST_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        with open(MANIFEST_PATH, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n".join(lines) + "\n")
 
     print(f"Successfully trained and saved models to {MODELS_DIR}")
 
