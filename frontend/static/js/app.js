@@ -384,14 +384,6 @@ function wireUIEvents() {
       }
     });
   }
-  const guestBtn = document.getElementById("btn-signin-guest");
-  if (guestBtn) {
-    guestBtn.addEventListener("click", () => {
-      hideSignInGate();
-      loadWorkspaceData();
-      showToast("Read-only preview enabled — sign in to triage alerts or export reports.", "info");
-    });
-  }
   const repSignBtn = document.getElementById("btn-report-signin");
   if (repSignBtn) repSignBtn.addEventListener("click", openAuthModal);
 

@@ -643,7 +643,6 @@ button.cell-link:hover { text-decoration: underline; }
 .signin-brand p { font-size: 0.76rem; color: var(--text-secondary); }
 .signin-divider { height: 1px; background: var(--border); margin: 16px 0; }
 .signin-submit-btn { width: 100%; padding: 10px 14px; font-size: 0.86rem; }
-.signin-guest-btn { width: 100%; margin-top: 9px; }
 .signin-footnote { font-size: 0.71rem; color: var(--text-muted); margin-top: 14px; line-height: 1.45; }
 
 /* Helpers */

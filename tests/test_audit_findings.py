@@ -278,7 +278,7 @@ class TestAuditFindingsRegressions(unittest.TestCase):
         html = client.get("/").text
         self.assertIn('id="signin-gate"', html)
         self.assertIn('id="signin-form"', html)
-        self.assertIn('id="btn-signin-guest"', html)
+        self.assertNotIn('id="btn-signin-guest"', html)
         self.assertNotIn('id="signin-gate" hidden', html)
         self.assertNotIn("demo_credentials.local.txt", html)
 
