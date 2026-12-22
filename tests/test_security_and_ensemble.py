@@ -268,6 +268,8 @@ class TestSecurityAndEnsemble(unittest.TestCase):
         r_https = self.client.get("/health", headers={"X-Forwarded-Proto": "https"})
         self.assertEqual(r_https.status_code, 200)
         self.assertIn("max-age=31536000", r_https.headers.get("Strict-Transport-Security", ""))
+        self.assertEqual(self.client.head("/").status_code, 200)
+        self.assertEqual(self.client.head("/health").status_code, 200)
 
     def test_report_provenance_and_architecture_summary(self):
         rep = self.client.get("/api/v1/report/W-1042").json()

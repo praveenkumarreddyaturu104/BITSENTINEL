@@ -239,15 +239,16 @@ button.status-pill-btn.case-pill { border-color: rgba(239, 68, 68, 0.4); backgro
 .story-bar {
   flex-shrink: 0;
   border-bottom: 1px solid var(--border);
-  background: rgba(8, 14, 28, 0.78);
+  background: rgba(8, 14, 28, 0.92);
   padding: 7px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  overflow-x: auto;
+  overflow: hidden;
 }
-.story-steps { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; min-width: 0; }
+.story-steps { display: flex; align-items: center; gap: 4px; flex: 1; flex-wrap: nowrap; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.story-steps::-webkit-scrollbar { display: none; }
 .story-step-btn {
   appearance: none;
   background: transparent;
@@ -264,12 +265,13 @@ button.status-pill-btn.case-pill { border-color: rgba(239, 68, 68, 0.4); backgro
   align-items: center;
   gap: 5px;
   transition: all 0.14s;
+  flex-shrink: 0;
 }
 .story-step-btn:hover { background: rgba(148, 163, 184, 0.08); color: #fff; }
 .story-step-btn.active { background: var(--cyan-dim); border-color: rgba(56, 189, 248, 0.4); color: #7dd3fc; }
 .story-step-btn.done { color: #6ee7b7; }
-.story-step-sep { color: rgba(148, 163, 184, 0.35); font-size: 0.7rem; user-select: none; }
-.story-nav { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.story-step-sep { color: rgba(148, 163, 184, 0.35); font-size: 0.7rem; user-select: none; flex-shrink: 0; }
+.story-nav { display: flex; align-items: center; gap: 6px; flex-shrink: 0; padding-left: 8px; background: rgba(8, 14, 28, 0.95); }
 
 /* ============================================================================
    VIEW PANELS & HEADERS
@@ -393,7 +395,7 @@ button.btn-outline:hover { background: var(--bg-card-hover); border-color: var(-
 button.btn-outline.active { background: var(--cyan-dim); border-color: var(--cyan); color: #7dd3fc; }
 button.btn-sm { padding: 4.5px 9px; font-size: 0.73rem; }
 button.btn-xs { padding: 3.5px 8px; font-size: 0.7rem; }
-button.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+button.btn:disabled { opacity: 0.58; cursor: not-allowed; }
 
 button.link-btn { appearance: none; background: transparent; border: none; color: var(--cyan); font-family: inherit; font-size: 0.75rem; font-weight: 600; cursor: pointer; }
 button.link-btn:hover { text-decoration: underline; }
@@ -460,6 +462,7 @@ button.chip.active { background: var(--cyan-dim); border-color: var(--cyan); col
 table.data-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; text-align: left; }
 table.data-table th { padding: 9px 10px; color: var(--text-muted); font-size: 0.67rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.45px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 table.data-table td { padding: 9px 10px; border-bottom: 1px solid rgba(148, 163, 184, 0.06); color: #e2e8f0; vertical-align: middle; white-space: nowrap; }
+table.data-table td.empty-state { white-space: normal; text-align: center; }
 table.data-table tbody tr:hover td { background: rgba(56, 189, 248, 0.05); }
 .row-clickable { cursor: pointer; }
 .cell-truncate { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -608,7 +611,12 @@ button.cell-link:hover { text-decoration: underline; }
   .sidebar-backdrop.open { display: block; }
   .menu-toggle-btn { display: inline-flex; }
   .kbd-hint, .pill-hide-sm { display: none; }
-  .topbar { padding: 0 12px; }
+  .topbar { height: auto; min-height: var(--topbar-h); flex-wrap: wrap; padding: 8px 12px; gap: 8px; }
+  .topbar-left { flex: 1 1 100%; max-width: none; }
+  .topbar-actions { flex: 1 1 100%; flex-wrap: wrap; gap: 6px; justify-content: flex-start; }
+  button.status-pill-btn { font-size: 0.7rem; padding: 4px 8px; max-width: 100%; }
+  #topbar-mempool-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; display: inline-block; vertical-align: bottom; }
+  .story-bar { padding: 7px 10px; gap: 6px; }
   .view-panel { padding: 14px 12px 28px; }
 }
 

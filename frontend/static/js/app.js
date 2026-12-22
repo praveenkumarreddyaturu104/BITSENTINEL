@@ -592,7 +592,7 @@ async function loadGlobalStats() {
     setText("kpi-avg-risk", Number(data.avg_risk_score).toFixed(1));
     setText("kpi-today-tx", Number(data.transactions_today).toLocaleString());
     setText("sidebar-alert-pill", data.active_alerts);
-    setText("dash-last-updated", `Last updated: ${data.generated_at_24h || now24hLocal()}`);
+    setText("dash-last-updated", `Last updated: ${now24hLocal()} (local 24h)`);
 
     renderRiskDonutChart(data.risk_distribution);
     renderActivityTrendChart();
@@ -1490,7 +1490,7 @@ async function loadMempoolOverview(silent = false) {
       }
       setText("dash-mp-provider", "Offline (Retry in Live tab)");
     }
-    const mpTs = data.fetched_at_24h || (data.fetched_at ? formatDateTime24h(data.fetched_at) : now24hLocal());
+    const mpTs = data.fetched_at ? formatDateTime24h(data.fetched_at) : (data.fetched_at_24h || now24hLocal());
     setText("mp-last-updated", `Last updated: ${mpTs}`);
 
     // View 13 KPIs

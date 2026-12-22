@@ -151,7 +151,7 @@ app.include_router(ensemble.router, prefix="/api/v1")
 app.include_router(mempool.router, prefix="/api/v1")
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 def health():
     return {
         "status": "healthy",
@@ -173,7 +173,7 @@ def favicon():
     return JSONResponse(status_code=204, content=None)
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def index():
     html_path = TEMPLATES_DIR / "index.html"
     html = html_path.read_text(encoding="utf-8")
