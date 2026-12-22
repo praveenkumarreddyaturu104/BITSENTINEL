@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Header, HTTPException, Path, Query
+from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import Response
 
 from backend.schemas import (
@@ -36,10 +36,13 @@ def safe_csv_value(value) -> str:
     return s
 
 
-def _require_alert_editor(authorization: Optional[str], action: str) -> dict:
-    sess = auth_service.get_session(authorization)
+def _require_alert_editor(request: Request, action: str) -> dict:
+    sess, csrf_failed = auth_service.get_session_from_request(request, enforce_csrf=True)
+    if csrf_failed:
+        auth_service.log_audit(sess["username"], sess["role"], action, "DENIED", "Cross-origin cookie request rejected (CSRF 403)")
+        raise HTTPException(status_code=403, detail="Cross-origin request rejected.")
     if not sess:
-        auth_service.log_audit("anonymous", "unauthenticated", action, "DENIED", "Missing or expired token (401)")
+        auth_service.log_audit("anonymous", "unauthenticated", action, "DENIED", "Missing or expired session (401)")
         raise HTTPException(
             status_code=401,
             detail="Authentication required. Sign in as an Analyst, ML/XML Engineer, or Admin to modify alerts.",
@@ -140,10 +143,10 @@ def list_alerts(
 @router.patch("/alerts/{alert_id}")
 def update_alert_status(
     payload: AlertStatusUpdate,
+    request: Request,
     alert_id: str = Path(..., pattern=ALERT_ID_PATTERN),
-    authorization: Optional[str] = Header(None),
 ):
-    sess = _require_alert_editor(authorization, "update_alert_status")
+    sess = _require_alert_editor(request, "update_alert_status")
     ts = now_24h()
     conn = get_db_connection()
     try:
@@ -181,10 +184,10 @@ def update_alert_status(
 @router.post("/alerts/{alert_id}/feedback")
 def submit_alert_feedback(
     payload: AlertFeedbackUpdate,
+    request: Request,
     alert_id: str = Path(..., pattern=ALERT_ID_PATTERN),
-    authorization: Optional[str] = Header(None),
 ):
-    sess = _require_alert_editor(authorization, "alert_feedback")
+    sess = _require_alert_editor(request, "alert_feedback")
     clean_note = _CTRL_CHARS_RE.sub(" ", payload.note or "").strip()[:240]
     ts = now_24h()
     conn = get_db_connection()
@@ -222,14 +225,14 @@ def submit_alert_feedback(
 
 @router.get("/investigation/{wallet_id}")
 def get_investigation_dossier(
+    request: Request,
     wallet_id: str = Path(..., pattern=WALLET_ID_PATTERN),
-    authorization: Optional[str] = Header(None),
 ):
     assessment = risk_service.get_wallet_assessment(wallet_id)
     if not assessment:
         raise HTTPException(status_code=404, detail="Wallet not found.")
 
-    sess = auth_service.get_session(authorization)
+    sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
     auth_service.log_audit(
         sess["username"] if sess else "public_readonly",
         sess["role"] if sess else "anonymous",
@@ -270,14 +273,14 @@ def get_suspicious_path(wallet_id: str = Path(..., pattern=WALLET_ID_PATTERN)):
 
 @router.get("/report/{wallet_id}", response_model=EvidenceReportResponse)
 def get_evidence_report(
+    request: Request,
     wallet_id: str = Path(..., pattern=WALLET_ID_PATTERN),
-    authorization: Optional[str] = Header(None),
 ):
     assessment = risk_service.get_wallet_assessment(wallet_id)
     if not assessment:
         raise HTTPException(status_code=404, detail="Wallet not found.")
 
-    sess = auth_service.get_session(authorization)
+    sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
     auth_service.log_audit(
         sess["username"] if sess else "public_readonly",
         sess["role"] if sess else "anonymous",
@@ -394,9 +397,9 @@ def get_evidence_report(
 
 @router.get("/report/{wallet_id}/csv")
 def export_report_csv_server(
+    request: Request,
     wallet_id: str = Path(..., pattern=WALLET_ID_PATTERN),
     limit: int = Query(100, ge=1, le=200),
-    authorization: Optional[str] = Header(None),
 ):
     """Server-side RFC 4180 + formula-injection-safe CSV export with audit logging."""
     conn = get_db_connection()
@@ -418,7 +421,7 @@ def export_report_csv_server(
     finally:
         conn.close()
 
-    sess = auth_service.get_session(authorization)
+    sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
     auth_service.log_audit(
         sess["username"] if sess else "public_readonly",
         sess["role"] if sess else "anonymous",
