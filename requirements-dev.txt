@@ -1,0 +1,5 @@
+# Development, testing & security audit tooling (not installed in production Docker image)
+-r requirements.txt
+httpx>=0.27.0,<1.0.0
+bandit>=1.7.9,<2.0.0
+pip-audit>=2.7.3,<3.0.0
