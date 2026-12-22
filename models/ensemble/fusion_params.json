@@ -1,0 +1,31 @@
+{
+  "coef": [
+    2.2310927,
+    1.67668634,
+    0.04693086
+  ],
+  "intercept": -2.77518458,
+  "signal_names": [
+    "graphsage",
+    "lstm",
+    "isolation_forest"
+  ],
+  "signal_mean": [
+    -4.76814365,
+    -2.78300834,
+    0.57690573
+  ],
+  "signal_std": [
+    5.71509647,
+    5.4107666,
+    0.29977006
+  ],
+  "thr_high": 0.3190106451511383,
+  "thr_medium": 0.07141756266355515,
+  "det_thr": {
+    "graphsage": 0.12110640853643417,
+    "lstm": 0.855726420879364,
+    "isolation_forest": 0.975950300693512
+  },
+  "source": "exported from fusion.joblib to pure JSON (zero runtime pickle)"
+}

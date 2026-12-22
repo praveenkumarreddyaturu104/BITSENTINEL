@@ -30,6 +30,10 @@ import joblib
 import numpy as np
 
 from backend.config import ENSEMBLE_DIR, FALLBACK_MODEL_DIR
+from ml.integrity import verify_artifact_sha256
+
+MAX_ZIP_ENTRY_BYTES = 25 * 1024 * 1024   # 25 MB per zip member (zip-bomb defense)
+MAX_ZIP_TOTAL_BYTES = 50 * 1024 * 1024   # 50 MB total decompressed checkpoint
 
 
 class _FakeTensor:
@@ -48,7 +52,17 @@ class _FakeTensor:
 
 def _safe_load_pt_checkpoint(path: Path) -> Dict[str, Any]:
     """Safely extract numeric tensor arrays and config dict from a PyTorch .pt zip archive."""
+    verify_artifact_sha256(path)
     with zipfile.ZipFile(path, "r") as zf:
+        total_uncompressed = 0
+        for info in zf.infolist():
+            if ".." in info.filename or info.filename.startswith(("/", "\\")):
+                raise ValueError(f"Unsafe zip member path in {path.name}: {info.filename}")
+            if info.file_size > MAX_ZIP_ENTRY_BYTES:
+                raise ValueError(f"Zip entry exceeds max allowed size ({info.file_size} B) in {path.name}")
+            total_uncompressed += info.file_size
+            if total_uncompressed > MAX_ZIP_TOTAL_BYTES:
+                raise ValueError(f"Total decompressed checkpoint exceeds cap in {path.name}")
         pkl_candidates = [n for n in zf.namelist() if n.endswith("/data.pkl")]
         if not pkl_candidates:
             raise ValueError(f"No data.pkl found inside checkpoint {path.name}")
@@ -233,34 +247,59 @@ class EnsembleForensicEngine:
                 self.lstm_state = lstm_ckpt["state"]
                 self.lstm_cfg = lstm_ckpt["cfg"]
 
-                # 3. Feature scaler
-                scaler = np.load(mdir / "scaler.npz", allow_pickle=False)
+                # 3. Feature scaler (SHA-256 verified)
+                scaler_path = mdir / "scaler.npz"
+                verify_artifact_sha256(scaler_path)
+                scaler = np.load(scaler_path, allow_pickle=False)
                 self.scaler_mu = scaler["mu"].astype(np.float32)
                 self.scaler_sd = scaler["sd"].astype(np.float32)
 
-                # 4. Extract fusion logistic regression weights safely
-                with warnings.catch_warnings(record=True) as caught:
-                    warnings.simplefilter("always")
-                    fusion_obj = joblib.load(mdir / "fusion.joblib")
-                    fusion_warnings = [str(w.message) for w in caught if "InconsistentVersion" in str(w.category)]
-                lr = fusion_obj["lr"]
-                self.fusion_info = {
-                    "coef": [round(float(c), 6) for c in lr.coef_.ravel()],
-                    "intercept": round(float(lr.intercept_.ravel()[0]), 6),
-                    "signal_names": list(self.meta.get("signals", ["graphsage", "lstm", "isolation_forest"])),
-                    "signal_mean": [round(float(v), 5) for v in fusion_obj["mean"].ravel()],
-                    "signal_std": [round(float(v), 5) for v in fusion_obj["std"].ravel()],
-                    "thr_high": float(fusion_obj["thr_high"]),
-                    "thr_medium": float(fusion_obj["thr_medium"]),
-                    "det_thr": {k: float(v) for k, v in fusion_obj.get("det_thr", {}).items()},
-                    "version_warning": bool(fusion_warnings),
-                }
+                # 4. Load fusion logistic regression weights from pure JSON (zero runtime pickle/joblib!)
+                fusion_json_path = mdir / "fusion_params.json"
+                fusion_warnings: List[str] = []
+                if fusion_json_path.exists():
+                    verify_artifact_sha256(fusion_json_path)
+                    fp = json.loads(fusion_json_path.read_text(encoding="utf-8"))
+                    self.fusion_info = {
+                        "coef": [round(float(c), 6) for c in fp["coef"]],
+                        "intercept": round(float(fp["intercept"]), 6),
+                        "signal_names": list(fp.get("signal_names", self.meta.get("signals", ["graphsage", "lstm", "isolation_forest"]))),
+                        "signal_mean": [round(float(v), 5) for v in fp["signal_mean"]],
+                        "signal_std": [round(float(v), 5) for v in fp["signal_std"]],
+                        "thr_high": float(fp["thr_high"]),
+                        "thr_medium": float(fp["thr_medium"]),
+                        "det_thr": {k: float(v) for k, v in fp.get("det_thr", {}).items()},
+                        "version_warning": False,
+                        "safe_json_params": True,
+                    }
+                else:
+                    fusion_job_path = mdir / "fusion.joblib"
+                    verify_artifact_sha256(fusion_job_path)
+                    with warnings.catch_warnings(record=True) as caught:
+                        warnings.simplefilter("always")
+                        fusion_obj = joblib.load(fusion_job_path)
+                        fusion_warnings = [str(w.message) for w in caught if "InconsistentVersion" in str(w.category)]
+                    lr = fusion_obj["lr"]
+                    self.fusion_info = {
+                        "coef": [round(float(c), 6) for c in lr.coef_.ravel()],
+                        "intercept": round(float(lr.intercept_.ravel()[0]), 6),
+                        "signal_names": list(self.meta.get("signals", ["graphsage", "lstm", "isolation_forest"])),
+                        "signal_mean": [round(float(v), 5) for v in fusion_obj["mean"].ravel()],
+                        "signal_std": [round(float(v), 5) for v in fusion_obj["std"].ravel()],
+                        "thr_high": float(fusion_obj["thr_high"]),
+                        "thr_medium": float(fusion_obj["thr_medium"]),
+                        "det_thr": {k: float(v) for k, v in fusion_obj.get("det_thr", {}).items()},
+                        "version_warning": bool(fusion_warnings),
+                        "safe_json_params": False,
+                    }
 
                 # 5. Load fixed leak-free Isolation Forest v2 metrics & precomputed scores first
                 #    (avoids unpickling heavy 300-tree sklearn forests at startup, cutting peak RAM sharply for 512 MB free hosts)
                 if_v2_metrics_path = mdir / "iforest_v2_metrics.json"
                 if_v2_scores_path = mdir / "iforest_v2_scores.npz"
                 if if_v2_metrics_path.exists() and if_v2_scores_path.exists():
+                    verify_artifact_sha256(if_v2_metrics_path)
+                    verify_artifact_sha256(if_v2_scores_path)
                     self.iforest_v2_metrics = json.loads(if_v2_metrics_path.read_text(encoding="utf-8"))
                     sc_npz = np.load(if_v2_scores_path, allow_pickle=False)
                     self.iforest_v2_scores = sc_npz["scores"].astype(np.float32)
@@ -314,7 +353,9 @@ class EnsembleForensicEngine:
                         self.fusion_info["updated_at_24h"] = ov.get("updated_at_24h")
 
                 # 6. Load real Elliptic replay bundle (82,965 txs, 94,132 edges)
-                bundle = np.load(mdir / "replay_bundle.npz", allow_pickle=False)
+                bundle_path = mdir / "replay_bundle.npz"
+                verify_artifact_sha256(bundle_path)
+                bundle = np.load(bundle_path, allow_pickle=False)
                 self.ids = bundle["ids"].astype(np.int64)
                 self.step = bundle["step"].astype(np.int64)
                 self.X = bundle["X"].astype(np.float32)
@@ -341,6 +382,7 @@ class EnsembleForensicEngine:
                 # 7. Run/cache pure-NumPy 2-layer GraphSAGE inference on all 82,965 nodes
                 sage_cache_path = mdir / "sage_scores.npz"
                 if sage_cache_path.exists():
+                    verify_artifact_sha256(sage_cache_path)
                     sc = np.load(sage_cache_path, allow_pickle=False)
                     self.sage_logits = sc["logits"].astype(np.float32)
                     self.sage_probs = sc["probs"].astype(np.float32)
@@ -560,6 +602,8 @@ class EnsembleForensicEngine:
             },
             "security": {
                 "safe_pt_unpickler": True,
+                "artifact_sha256_manifest": True,
+                "zero_runtime_joblib_fusion": bool(self.fusion_info.get("safe_json_params", False)),
                 "sklearn_version_drift_warning": bool(
                     self.fusion_info.get("version_warning") or self.iforest_info.get("version_warning")
                 ),
