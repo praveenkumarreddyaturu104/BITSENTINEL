@@ -8,8 +8,8 @@
   <!-- Cache-busted locally vendored libraries (strict CSP script-src 'self' / offline-ready) -->
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=__ASSET_V__">
   <link rel="stylesheet" href="/static/css/style.css?v=__ASSET_V__">
-  <script src="/static/vendor/chart.umd.min.js" defer></script>
-  <script src="/static/vendor/cytoscape.min.js" defer></script>
+  <script src="/static/vendor/chart.umd.min.js" integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4" defer></script>
+  <script src="/static/vendor/cytoscape.min.js" integrity="sha384-J7Q85oZE4GJ/e7+n2aOQsLXfDwwfnA8S2nZAL5BpFsfpCF84zQD7LroZ/dMnLgex" defer></script>
 </head>
 <body>
   <noscript>
@@ -795,10 +795,10 @@
           <div>Exported (24h): <strong id="rep-exported-at">—</strong></div>
         </div>
 
-        <p id="rep-disclaimer-text" style="font-size:0.78rem;color:#7c2d12;background:#fff7ed;border:1px solid #fdba74;padding:8px 12px;border-radius:6px;margin-bottom:12px;">Decision-support brief generated from synthetic demo case data — not verified live mainnet attribution or proof of criminal activity.</p>
+        <p id="rep-disclaimer-text" class="report-disclaimer-box">Decision-support brief generated from synthetic demo case data — not verified live mainnet attribution or proof of criminal activity.</p>
 
         <h3 class="report-section-title">Primary Traced Flow Path</h3>
-        <div id="rep-path-summary" class="mono" style="font-size:0.82rem;color:#0f172a;background:#f8fafc;border:1px solid #e2e8f0;padding:8px 12px;border-radius:6px;">—</div>
+        <div id="rep-path-summary" class="mono report-path-box">—</div>
 
         <h3 class="report-section-title">Evidence Breakdown by Category</h3>
         <div class="report-cat-grid" id="rep-categories-grid"></div>
@@ -1001,7 +1001,7 @@
               <button type="button" class="btn btn-indigo btn-sm" id="btn-rbac-retrain" disabled title="Local dev only — disabled in free-tier production to stay within 512 MB RAM">Retrain Isolation Forest v2</button>
               <button type="button" class="btn btn-outline btn-sm" id="btn-rbac-refresh-audit">Refresh Audit Log</button>
             </div>
-            <div class="text-muted mt-12" style="font-size:0.72rem;">Free-tier safeguard: live retraining is disabled in production to stay within the 512 MB RAM cap. Threshold updates remain live; retrain IForest v2 locally via <code>ml/fix_iforest.py</code> and push.</div>
+            <div class="text-muted mt-12 retrain-note">Free-tier safeguard: live retraining is disabled in production to stay within the 512 MB RAM cap. Threshold updates remain live; retrain IForest v2 locally via <code>ml/fix_iforest.py</code> and push.</div>
           </div>
         </div>
 

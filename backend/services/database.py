@@ -13,8 +13,14 @@ from backend.config import DB_PATH, DATA_DIR
 
 def get_db_connection():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DB_PATH))
+    conn = sqlite3.connect(str(DB_PATH), timeout=10.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=5000;")
+    conn.execute("PRAGMA foreign_keys=ON;")
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+    except sqlite3.OperationalError:
+        pass
     return conn
 
 def init_database():
@@ -115,6 +121,14 @@ def init_database():
         if col_name not in existing_cols:
             cursor.execute(ddl)
 
+    # Performance & lookup indexes (SEC-D01)
+    cursor.executescript("""
+    CREATE INDEX IF NOT EXISTS idx_tx_source ON transactions(source_wallet);
+    CREATE INDEX IF NOT EXISTS idx_tx_dest ON transactions(dest_wallet);
+    CREATE INDEX IF NOT EXISTS idx_tx_ts ON transactions(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_alerts_status_risk ON alerts(status, risk_score);
+    """)
+
     conn.commit()
     conn.close()
 
@@ -129,6 +143,8 @@ def seed_database():
         return
 
     print("Seeding database with Bitcoin forensic datasets and case W-1042...")
+    # Deterministic RNG so synthetic seeds are reproducible across deploys (SEC-D02)
+    rng = random.Random(42)
 
     # Seed core wallets
     core_wallets = [
@@ -157,17 +173,17 @@ def seed_database():
     # Generate additional 50 normal & low-risk background wallets
     for i in range(1, 51):
         wid = f"W-B{1000+i}"
-        age = round(random.uniform(0.5, 6.0), 1)
-        in_cnt = random.randint(5, 60)
-        out_cnt = random.randint(5, 60)
-        rec_btc = round(random.uniform(0.5, 20.0), 2)
-        sent_btc = round(rec_btc * random.uniform(0.7, 1.05), 2)
+        age = round(rng.uniform(0.5, 6.0), 1)
+        in_cnt = rng.randint(5, 60)
+        out_cnt = rng.randint(5, 60)
+        rec_btc = round(rng.uniform(0.5, 20.0), 2)
+        sent_btc = round(rec_btc * rng.uniform(0.7, 1.05), 2)
         avg_val = round((rec_btc + sent_btc) / (in_cnt + out_cnt), 3)
-        entities = random.randint(4, 40)
+        entities = rng.randint(4, 40)
         deg = in_cnt + out_cnt
         f_in = int(deg * 0.45)
         f_out = deg - f_in
-        score = round(random.uniform(10.0, 39.0), 1)
+        score = round(rng.uniform(10.0, 39.0), 1)
         core_wallets.append((wid, age, rec_btc, sent_btc, in_cnt, out_cnt, avg_val, entities, deg, f_in, f_out, score, "LOW", json.dumps(["Normal"])))
 
     cursor.executemany("""
@@ -206,31 +222,31 @@ def seed_database():
 
     # Seed transactions for W-1042 (representing recent outgoing burst and fan-out)
     for i in range(1, 150):
-        t_delta = timedelta(minutes=random.randint(5, 2880))
+        t_delta = timedelta(minutes=rng.randint(5, 2880))
         tx_ts = (base_time - t_delta).strftime("%Y-%m-%d %H:%M")
         is_susp = 1 if i <= 67 else 0
-        amt = round(random.uniform(0.015, 0.28), 4) if not is_susp else round(random.uniform(0.1, 0.95), 4)
-        fee = round(random.uniform(0.00008, 0.00025), 5)
+        amt = round(rng.uniform(0.015, 0.28), 4) if not is_susp else round(rng.uniform(0.1, 0.95), 4)
+        fee = round(rng.uniform(0.00008, 0.00025), 5)
         dest = f"W-B{1000 + (i % 50) + 1}"
-        tx_records.append((f"tx-1042-{i:03d}", tx_ts, amt, fee, random.randint(1, 3), random.randint(1, 4), "W-1042", dest, is_susp))
+        tx_records.append((f"tx-1042-{i:03d}", tx_ts, amt, fee, rng.randint(1, 3), rng.randint(1, 4), "W-1042", dest, is_susp))
 
     # Incoming transactions into W-1042
     for j in range(1, 40):
-        t_delta = timedelta(hours=random.randint(50, 200))
+        t_delta = timedelta(hours=rng.randint(50, 200))
         tx_ts = (base_time - t_delta).strftime("%Y-%m-%d %H:%M")
-        amt = round(random.uniform(0.05, 0.8), 4)
-        fee = round(random.uniform(0.00005, 0.00015), 5)
+        amt = round(rng.uniform(0.05, 0.8), 4)
+        fee = round(rng.uniform(0.00005, 0.00015), 5)
         src = f"W-B{1000 + (j % 50) + 1}"
         tx_records.append((f"tx-in-1042-{j:03d}", tx_ts, amt, fee, 1, 1, src, "W-1042", 0))
 
     # Transactions between background wallets
     for k in range(1, 200):
-        t_delta = timedelta(hours=random.randint(1, 150))
+        t_delta = timedelta(hours=rng.randint(1, 150))
         tx_ts = (base_time - t_delta).strftime("%Y-%m-%d %H:%M")
-        src = f"W-B{1000 + random.randint(1, 50)}"
-        dest = f"W-B{1000 + random.randint(1, 50)}"
+        src = f"W-B{1000 + rng.randint(1, 50)}"
+        dest = f"W-B{1000 + rng.randint(1, 50)}"
         if src != dest:
-            tx_records.append((f"tx-bg-{k:03d}", tx_ts, round(random.uniform(0.01, 0.4), 3), 0.0001, 1, 1, src, dest, 0))
+            tx_records.append((f"tx-bg-{k:03d}", tx_ts, round(rng.uniform(0.01, 0.4), 3), 0.0001, 1, 1, src, dest, 0))
 
     cursor.executemany("""
     INSERT INTO transactions (tx_id, timestamp, amount_btc, fee_btc, inputs_count, outputs_count, source_wallet, dest_wallet, is_suspicious)

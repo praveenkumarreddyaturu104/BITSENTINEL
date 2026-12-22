@@ -13,7 +13,7 @@ import json
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 
@@ -21,7 +21,7 @@ def _fmt_24h(epoch_sec: Optional[int]) -> Optional[str]:
     if not epoch_sec:
         return None
     try:
-        return datetime.fromtimestamp(int(epoch_sec)).strftime("%Y-%m-%d %H:%M:%S")
+        return datetime.fromtimestamp(int(epoch_sec), tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     except Exception:
         return None
 
@@ -79,16 +79,23 @@ class MempoolService:
             }
             for p in MEMPOOL_PROVIDERS
         }
-        self._session = requests.Session()
-        self._session.headers.update({
-            "User-Agent": "BitSentinel-Mempool-Surveillance/2.2",
-            "Accept": "application/json, text/plain",
-        })
+        self._tls = threading.local()
+
+    def _get_session(self) -> requests.Session:
+        sess = getattr(self._tls, "session", None)
+        if sess is None:
+            sess = requests.Session()
+            sess.headers.update({
+                "User-Agent": "BitSentinel-Mempool-Surveillance/2.3",
+                "Accept": "application/json, text/plain",
+            })
+            self._tls.session = sess
+        return sess
 
     def _get_cached(self, key: str, ttl: float) -> Optional[Any]:
         with self._lock:
             entry = self._cache.get(key)
-            if entry and (time.time() - entry[0]) < ttl:
+            if entry and (time.monotonic() - entry[0]) < ttl:
                 return entry[1]
         return None
 
@@ -98,7 +105,7 @@ class MempoolService:
             if len(self._cache) > 256:
                 oldest = min(self._cache, key=lambda k: self._cache[k][0])
                 self._cache.pop(oldest, None)
-            self._cache[key] = (time.time(), value)
+            self._cache[key] = (time.monotonic(), value)
 
     def _safe_http_get(self, base_url: str, path: str, timeout: float) -> Tuple[int, str, float]:
         # Double-check SSRF allowlist invariant
@@ -109,7 +116,7 @@ class MempoolService:
 
         url = f"{base_url}{path}"
         t0 = time.perf_counter()
-        with self._session.get(
+        with self._get_session().get(
             url,
             timeout=(3.0, timeout),
             allow_redirects=False,
@@ -143,7 +150,7 @@ class MempoolService:
             else:
                 st["status"] = "degraded"
                 st["last_error"] = error
-                st["cooldown_until"] = time.time() + MEMPOOL_CIRCUIT_COOLDOWN_SECONDS
+                st["cooldown_until"] = time.monotonic() + MEMPOOL_CIRCUIT_COOLDOWN_SECONDS
                 st["requests_fail"] = int(st.get("requests_fail", 0)) + 1
 
     def _fetch_json_with_failover(
@@ -159,7 +166,7 @@ class MempoolService:
                 return cached["data"], cached["provider"], cached["latency_ms"], []
 
         errors: List[str] = []
-        now = time.time()
+        now = time.monotonic()
         for p in MEMPOOL_PROVIDERS:
             st = self._provider_state[p["name"]]
             if st["cooldown_until"] > now:

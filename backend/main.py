@@ -71,18 +71,33 @@ def _check_rate_limit(key: str, limit_per_min: int) -> bool:
         return True
 
 
+_EXPENSIVE_RATE_LIMIT_RPM = 20
+
+
 @app.middleware("http")
 async def security_and_rate_limit_middleware(request: Request, call_next):
     path = request.url.path
     client_ip = get_client_ip(request)
 
     if path.startswith("/api/"):
+        is_expensive = (
+            (path.startswith("/api/v1/mempool/address/") and path.endswith("/txs"))
+            or (path.startswith("/api/v1/report/") and path.endswith("/csv"))
+        )
         is_mempool = path.startswith("/api/v1/mempool/")
-        limit = MEMPOOL_RATE_LIMIT_RPM if is_mempool else RATE_LIMIT_REQUESTS_PER_MIN
-        bucket_key = f"{client_ip}:{'mp' if is_mempool else 'api'}"
+        if is_expensive:
+            limit = _EXPENSIVE_RATE_LIMIT_RPM
+            bucket_key = f"{client_ip}:exp"
+        elif is_mempool:
+            limit = MEMPOOL_RATE_LIMIT_RPM
+            bucket_key = f"{client_ip}:mp"
+        else:
+            limit = RATE_LIMIT_REQUESTS_PER_MIN
+            bucket_key = f"{client_ip}:api"
         if not _check_rate_limit(bucket_key, limit):
             return JSONResponse(
                 status_code=429,
+                headers={"Retry-After": "60"},
                 content={"detail": "Rate limit exceeded. Please wait before retrying."},
             )
 

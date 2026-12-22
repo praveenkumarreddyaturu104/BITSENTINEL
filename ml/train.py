@@ -67,6 +67,32 @@ def train_and_export_models():
     with open(SCALER_PATH, "wb") as f:
         pickle.dump(scaler, f)
 
+    # Record honest baseline provenance metadata (SEC-D05)
+    import json
+    meta = {
+        "model": "IsolationForest (baseline synthetic wallet demo)",
+        "dataset_rows": int(len(df)),
+        "note": "Synthetic 60-wallet demo baseline with no holdout split; real evaluation lives in models/ensemble/iforest_v2_metrics.json.",
+    }
+    (MODELS_DIR / "baseline_metrics.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+    # Refresh manifest entries for baseline artifacts when retrained deliberately
+    from ml.integrity import MANIFEST_PATH, compute_sha256
+    if MANIFEST_PATH.exists():
+        lines = []
+        updated = {
+            "model.pkl": compute_sha256(MODEL_PATH),
+            "scaler.pkl": compute_sha256(SCALER_PATH),
+        }
+        for line in MANIFEST_PATH.read_text(encoding="utf-8").splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) == 2 and parts[1].replace("\\", "/") in updated:
+                rel = parts[1].replace("\\", "/")
+                lines.append(f"{updated[rel]}  {rel}")
+            else:
+                lines.append(line)
+        MANIFEST_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
     print(f"Successfully trained and saved models to {MODELS_DIR}")
 
 if __name__ == "__main__":

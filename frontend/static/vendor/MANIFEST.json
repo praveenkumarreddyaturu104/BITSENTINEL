@@ -1,0 +1,12 @@
+{
+  "chart.umd.min.js": {
+    "bytes": 205399,
+    "sha384": "sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4",
+    "source": "vendored locally (same-origin, zero CDN dependency)"
+  },
+  "cytoscape.min.js": {
+    "bytes": 365827,
+    "sha384": "sha384-J7Q85oZE4GJ/e7+n2aOQsLXfDwwfnA8S2nZAL5BpFsfpCF84zQD7LroZ/dMnLgex",
+    "source": "vendored locally (same-origin, zero CDN dependency)"
+  }
+}

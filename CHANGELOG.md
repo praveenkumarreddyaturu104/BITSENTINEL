@@ -1,0 +1,33 @@
+# BitSentinel v2.3 — Changelog
+
+## v2.3.0 (Security Audit & Platform Hardening — 6-Branch Remediation)
+- **Branch `audit/auth-session-hardening` (`SEC-A01`–`SEC-A09`):**
+  - Added `Argon2id` (`argon2-cffi`) password hashing with stdlib memory-hard `scrypt` fallback and transparent verify-and-rehash migration for legacy `PBKDF2-SHA256` records.
+  - Added password policy rejecting `<8` chars / common trivial / username passwords (hard-enforce `PASSWORD_MIN_LENGTH=12` via `STRICT_PASSWORD_POLICY=true`).
+  - Added dual-mode sessions (`HttpOnly; SameSite=Strict; Secure` cookie + `Authorization: Bearer`) with same-origin CSRF check on cookie mutations, 15m sliding idle timeout, 60m absolute cap, and max 5 concurrent sessions per user.
+  - Added 3-tier persistent SQLite login throttling (`ip:user` 5/m, `ip` 20/m spray cap, `user` 15/15m lockout), dummy-hash timing equalization on unknown usernames, atomic `0o600` `auth_users.json` writes, strict prod env revocation, and right-side `TRUSTED_PROXY_HOPS` `X-Forwarded-For` parsing.
+- **Branch `audit/rbac-audit-integrity` (`SEC-B01`, `SEC-B02`, `SEC-D03`):**
+  - Added `backend/services/audit_integrity.py` with SHA-256 tamper-evident audit-log hash chaining, `MAX_AUDIT_ROWS` retention pruning, anonymous audit-write deduplication/throttling, `REQUIRE_AUTH_FOR_REPORTS` toggle, and non-blocking `retrain_mutex`.
+  - Added admin-only `GET /api/v1/model/audit-log/verify` endpoint during integration.
+- **Branch `audit/ml-deserialization-safety` (`SEC-C01`–`SEC-C03`, `SEC-D05`, `SEC-E01`):**
+  - Exported `models/ensemble/fusion_params.json` (eliminating runtime `joblib.load(fusion.joblib)`).
+  - Created `models/manifest.sha256` and `ml/integrity.py` SHA-256 artifact verification before loading `.pt`, `.npz`, `.json`, `.pkl`, or `.joblib` files.
+  - Added zip-bomb decompressed byte caps (`25 MB`/entry, `50 MB` total) and zip-slip path checks in `_safe_load_pt_checkpoint`.
+  - Added honest `models/baseline_metrics.json` output to `ml/train.py` and automatic manifest refresh when retraining baseline locally.
+- **Branch `audit/db-api-hardening` (`SEC-D01`, `SEC-D02`, `SEC-D04`, `SEC-C05`, `SEC-C06`, `SEC-F01`, `SEC-F05`):**
+  - Enabled SQLite `WAL`, `busy_timeout=5000`, `foreign_keys=ON`, `timeout=10.0`, and query indexes on `transactions` & `alerts`.
+  - Fixed connection close safety (`try...finally`) in `graph_service.build_full_graph()`.
+  - Made synthetic DB seeding deterministic (`random.Random(42)`).
+  - Added `source_mode` (`curated_demo_fixture` vs `dynamic_computed`) in `risk_service.py` (and `graph_service.py` / API during integration).
+  - Switched Mempool cache/cooldown to `time.monotonic()`, thread-local `requests.Session`, and explicit `UTC` labels in server 24h strings.
+  - Added `Retry-After: 60` on `429` plus stricter `20 RPM` cost-tier bucket on `/address/*/txs` and `/report/*/csv`.
+  - Applied locked atomic `threshold_overrides.json` writes with `allow_inf_nan=False` during integration.
+- **Branch `audit/devops-supply-chain` (`SEC-E02`, `SEC-E03`, `SEC-F04`):**
+  - Bounded Python 3.11+ dependency ranges in `requirements.txt` (added `argon2-cffi`), added `requirements-dev.txt` (`httpx`, `bandit`, `pip-audit`).
+  - Hardened `docker/Dockerfile` with non-root `appuser` (`uid 10001`) + `HEALTHCHECK`.
+  - Hardened `docker/docker-compose.yml` (`cap_drop: [ALL]`, `no-new-privileges`, `mem_limit: 512m`, localhost bind).
+  - Added `.github/workflows/ci.yml` (tests, JS syntax, Bandit, `pip-audit`, tracked-secret check).
+- **Branch `audit/frontend-csp-docs` (`SEC-C04`, `SEC-F02`, `SEC-F03`):**
+  - Added `frontend/static/vendor/MANIFEST.json` and `integrity="sha384-..."` SRI tags on vendored scripts.
+  - Moved static inline `style="..."` attributes out of `index.html` into `style.css` (`style-src 'unsafe-inline'` remains temporarily for dynamic JS bar widths / Chart.js / Cytoscape).
+  - Updated `README.md`, `presentation/DEMO_SCRIPT.md`, and created this `CHANGELOG.md`.

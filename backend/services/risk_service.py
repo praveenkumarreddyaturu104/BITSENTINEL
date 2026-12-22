@@ -30,6 +30,7 @@ class RiskService:
             cards = generate_reason_cards(wallet_dict, risk_dict["anomaly_score"])
             return {
                 "target_id": wallet_id,
+                "source_mode": "curated_demo_fixture",
                 "risk_score": risk_dict["risk_score"],
                 "risk_level": risk_dict["risk_level"],
                 "anomaly_score": risk_dict["anomaly_score"],
@@ -57,6 +58,7 @@ class RiskService:
 
         return {
             "target_id": wallet_id,
+            "source_mode": "dynamic_computed",
             "risk_score": risk_score,
             "risk_level": risk_level,
             "anomaly_score": anomaly_score,

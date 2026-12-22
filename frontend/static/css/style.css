@@ -571,6 +571,9 @@ button.cell-link:hover { text-decoration: underline; }
 .report-paper table.data-table th { color: #475569; border-bottom-color: #cbd5e1; }
 .report-paper table.data-table td { color: #0f172a; border-bottom-color: #e2e8f0; }
 .report-footer { margin-top: 28px; padding-top: 12px; border-top: 1px solid #cbd5e1; font-size: 0.72rem; color: #64748b; display: flex; justify-content: space-between; }
+.report-disclaimer-box { font-size: 0.78rem; color: #7c2d12; background: #fff7ed; border: 1px solid #fdba74; padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; }
+.report-path-box { font-size: 0.82rem; color: #0f172a; background: #f8fafc; border: 1px solid #e2e8f0; padding: 8px 12px; border-radius: 6px; }
+.retrain-note { font-size: 0.72rem; }
 
 /* ============================================================================
    MODAL & TOASTS

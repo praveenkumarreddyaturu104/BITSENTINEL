@@ -10,6 +10,7 @@ import numpy as np
 from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import RobustScaler
 from backend.config import MODEL_PATH, SCALER_PATH
+from ml.integrity import verify_artifact_sha256
 
 # Feature indices matching ml/features.py FEATURE_NAMES:
 # 0: fan_out, 1: degree, 2: fan_in, 3: burst_freq, 4: outgoing_tx_count,
@@ -26,13 +27,16 @@ class AnomalyDetector:
     def _load_or_init(self):
         if MODEL_PATH.exists() and SCALER_PATH.exists():
             try:
+                # Verify SHA-256 checksums before unpickling (SEC-C01)
+                verify_artifact_sha256(MODEL_PATH)
+                verify_artifact_sha256(SCALER_PATH)
                 with open(MODEL_PATH, "rb") as f:
                     self.model = pickle.load(f)
                 with open(SCALER_PATH, "rb") as f:
                     self.scaler = pickle.load(f)
                 return
             except Exception as e:
-                print(f"Error loading saved model: {e}. Reinitializing...")
+                print(f"Error loading saved model (integrity/format check failed): {e}. Using safe deterministic baseline...")
 
         # Deterministic baseline fallback if artifacts are absent
         rng = np.random.default_rng(42)

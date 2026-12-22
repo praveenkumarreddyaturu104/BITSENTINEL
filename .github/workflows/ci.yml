@@ -1,0 +1,46 @@
+name: BitSentinel CI & Security Checks
+
+on:
+  push:
+    branches: ["main", "release/**", "audit/**"]
+  pull_request:
+    branches: ["main", "release/**"]
+
+jobs:
+  test-and-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Check frontend JS syntax
+        run: |
+          node --check frontend/static/js/app.js
+          node --check frontend/static/js/graph.js
+
+      - name: Run unit & security regression tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Static security scan (Bandit)
+        run: bandit -r backend ml -ll -ii
+
+      - name: Dependency CVE scan (pip-audit)
+        run: pip-audit -r requirements.txt
+
+      - name: Verify no secret files tracked
+        run: |
+          ! git ls-files | grep -E '(demo_credentials\.local\.txt|auth_users\.json|\.env$)'

@@ -6,12 +6,14 @@ import sys
 from pathlib import Path as FilePath
 from typing import Optional
 
-from fastapi import APIRouter, Header, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from backend.services.auth_service import (
     ALLOWED_AUDIT_VIEWER_ROLES,
     ALLOWED_MODEL_EDITOR_ROLES,
+    SESSION_ABSOLUTE_TTL_SECONDS,
+    SESSION_COOKIE_NAME,
     auth_service,
     get_client_ip,
     is_production,
@@ -34,10 +36,13 @@ class ThresholdUpdateRequest(BaseModel):
     thr_high: float = Field(..., ge=0.02, le=0.99)
 
 
-def _require_model_engineer(authorization: Optional[str], action: str) -> dict:
-    sess = auth_service.get_session(authorization)
+def _require_model_engineer(request: Request, action: str) -> dict:
+    sess, csrf_failed = auth_service.get_session_from_request(request, enforce_csrf=True)
+    if csrf_failed:
+        auth_service.log_audit(sess["username"], sess["role"], action, "DENIED", "Cross-origin cookie request rejected (CSRF 403)")
+        raise HTTPException(status_code=403, detail="Cross-origin request rejected.")
     if not sess:
-        auth_service.log_audit("anonymous", "unauthenticated", action, "DENIED", "Missing or expired Bearer token (401)")
+        auth_service.log_audit("anonymous", "unauthenticated", action, "DENIED", "Missing or expired session (401)")
         raise HTTPException(
             status_code=401,
             detail="Authentication required. Sign in as an ML or XML/XAI engineer to update models.",
@@ -58,23 +63,39 @@ def _require_model_engineer(authorization: Optional[str], action: str) -> dict:
 
 
 @router.post("/auth/login")
-def login(payload: LoginRequest, request: Request):
+def login(payload: LoginRequest, request: Request, response: Response):
     client_ip = get_client_ip(request)
     sess, code, msg = auth_service.login(payload.username, payload.password, client_ip=client_ip)
     if code != 200:
         raise HTTPException(status_code=code, detail=msg)
+    is_https = (
+        is_production()
+        or request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=sess["token"],
+        max_age=SESSION_ABSOLUTE_TTL_SECONDS,
+        httponly=True,
+        secure=is_https,
+        samesite="strict",
+        path="/",
+    )
     return sess
 
 
 @router.post("/auth/logout")
-def logout(authorization: Optional[str] = Header(None)):
-    auth_service.logout(authorization)
+def logout(request: Request, response: Response, authorization: Optional[str] = Header(None)):
+    cookie_tok = request.cookies.get(SESSION_COOKIE_NAME)
+    auth_service.logout(authorization, cookie_token=cookie_tok)
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/", samesite="strict")
     return {"logged_out": True}
 
 
 @router.get("/auth/me")
-def get_me(authorization: Optional[str] = Header(None)):
-    sess = auth_service.get_session(authorization)
+def get_me(request: Request):
+    sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
     if not sess:
         raise HTTPException(status_code=401, detail="Not authenticated.")
     return sess
@@ -87,10 +108,10 @@ def get_model_status():
 
 @router.get("/model/audit-log")
 def get_model_audit_log(
+    request: Request,
     limit: int = Query(30, ge=1, le=100),
-    authorization: Optional[str] = Header(None),
 ):
-    sess = auth_service.get_session(authorization)
+    sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
     if not sess:
         raise HTTPException(
             status_code=401,
@@ -114,9 +135,9 @@ def get_model_audit_log(
 @router.post("/model/thresholds")
 def update_model_thresholds(
     payload: ThresholdUpdateRequest,
-    authorization: Optional[str] = Header(None),
+    request: Request,
 ):
-    sess = _require_model_engineer(authorization, "update_thresholds")
+    sess = _require_model_engineer(request, "update_thresholds")
     if payload.thr_medium >= payload.thr_high:
         raise HTTPException(status_code=400, detail="thr_medium must be strictly less than thr_high.")
     if not ensemble_engine.ensure_loaded() or ensemble_engine.model_dir is None:
@@ -150,8 +171,8 @@ def update_model_thresholds(
 
 
 @router.post("/model/retrain-iforest")
-def retrain_isolation_forest(authorization: Optional[str] = Header(None)):
-    sess = _require_model_engineer(authorization, "retrain_iforest")
+def retrain_isolation_forest(request: Request):
+    sess = _require_model_engineer(request, "retrain_iforest")
     if is_production() and os.getenv("ALLOW_IN_CONTAINER_RETRAIN", "").lower() != "true":
         auth_service.log_audit(
             sess["username"],
