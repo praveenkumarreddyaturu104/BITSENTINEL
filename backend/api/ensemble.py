@@ -1,14 +1,18 @@
 """API endpoints for AAI (Advanced AI Model Lab) + RBAC-protected model updates (ML / XML engineers only)."""
 import json
+import math
 import os
 import subprocess
 import sys
+import tempfile
+import threading
 from pathlib import Path as FilePath
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from backend.services.audit_integrity import retrain_mutex, verify_audit_chain
 from backend.services.auth_service import (
     ALLOWED_AUDIT_VIEWER_ROLES,
     ALLOWED_MODEL_EDITOR_ROLES,
@@ -24,6 +28,7 @@ from ml.ensemble_engine import ensemble_engine
 router = APIRouter(tags=["AAI Model & Governance"])
 
 BASE_DIR = FilePath(__file__).resolve().parent.parent.parent
+_threshold_lock = threading.Lock()
 
 
 class LoginRequest(BaseModel):
@@ -132,12 +137,24 @@ def get_model_audit_log(
     return {"items": auth_service.get_audit_log(limit=limit)}
 
 
+@router.get("/model/audit-log/verify")
+def verify_model_audit_log(request: Request):
+    sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
+    if not sess:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    if sess["role"] not in ALLOWED_MODEL_EDITOR_ROLES:
+        raise HTTPException(status_code=403, detail="Forbidden: restricted to Admin / ML / XML engineers.")
+    return verify_audit_chain()
+
+
 @router.post("/model/thresholds")
 def update_model_thresholds(
     payload: ThresholdUpdateRequest,
     request: Request,
 ):
     sess = _require_model_engineer(request, "update_thresholds")
+    if not (math.isfinite(payload.thr_medium) and math.isfinite(payload.thr_high)):
+        raise HTTPException(status_code=400, detail="Thresholds must be finite numbers.")
     if payload.thr_medium >= payload.thr_high:
         raise HTTPException(status_code=400, detail="thr_medium must be strictly less than thr_high.")
     if not ensemble_engine.ensure_loaded() or ensemble_engine.model_dir is None:
@@ -152,13 +169,26 @@ def update_model_thresholds(
         "updated_at_24h": ts,
     }
     ov_path = ensemble_engine.model_dir / "threshold_overrides.json"
-    ov_path.write_text(json.dumps(overrides, indent=2), encoding="utf-8")
-
-    # Apply live in-memory
-    ensemble_engine.fusion_info["thr_medium"] = overrides["thr_medium"]
-    ensemble_engine.fusion_info["thr_high"] = overrides["thr_high"]
-    ensemble_engine.fusion_info["updated_by"] = sess["username"]
-    ensemble_engine.fusion_info["updated_at_24h"] = ts
+    serialized = json.dumps(overrides, indent=2, allow_nan=False)
+    with _threshold_lock:
+        fd, tmp_name = tempfile.mkstemp(dir=str(ov_path.parent), prefix=".thr_", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(serialized)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_name, ov_path)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        # Apply live in-memory under same lock
+        ensemble_engine.fusion_info["thr_medium"] = overrides["thr_medium"]
+        ensemble_engine.fusion_info["thr_high"] = overrides["thr_high"]
+        ensemble_engine.fusion_info["updated_by"] = sess["username"]
+        ensemble_engine.fusion_info["updated_at_24h"] = ts
 
     auth_service.log_audit(
         sess["username"],
@@ -191,22 +221,27 @@ def retrain_isolation_forest(request: Request):
     script = BASE_DIR / "ml" / "fix_iforest.py"
     if not script.exists():
         raise HTTPException(status_code=500, detail="Retraining script unavailable.")
+    if not retrain_mutex.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Model retraining is already in progress.")
 
     try:
-        proc = subprocess.run(
-            [sys.executable, str(script)],
-            cwd=str(BASE_DIR),
-            capture_output=True,
-            text=True,
-            timeout=90,
-            check=True,
-        )
-    except subprocess.TimeoutExpired:
-        auth_service.log_audit(sess["username"], sess["role"], "retrain_iforest", "FAILED", "Timed out after 90s")
-        raise HTTPException(status_code=504, detail="Retraining timed out.")
-    except subprocess.CalledProcessError:
-        auth_service.log_audit(sess["username"], sess["role"], "retrain_iforest", "FAILED", "Retraining script error")
-        raise HTTPException(status_code=500, detail="Retraining failed; check server logs.")
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(script)],
+                cwd=str(BASE_DIR),
+                capture_output=True,
+                text=True,
+                timeout=90,
+                check=True,
+            )
+        except subprocess.TimeoutExpired:
+            auth_service.log_audit(sess["username"], sess["role"], "retrain_iforest", "FAILED", "Timed out after 90s")
+            raise HTTPException(status_code=504, detail="Retraining timed out.")
+        except subprocess.CalledProcessError:
+            auth_service.log_audit(sess["username"], sess["role"], "retrain_iforest", "FAILED", "Retraining script error")
+            raise HTTPException(status_code=500, detail="Retraining failed; check server logs.")
+    finally:
+        retrain_mutex.release()
 
     # Force clean reload of ensemble engine so new v2 metrics/scores are live
     with ensemble_engine._lock:

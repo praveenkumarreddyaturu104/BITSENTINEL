@@ -15,7 +15,8 @@ from backend.schemas import (
     EvidenceReportResponse,
     SuspiciousPathResponse,
 )
-from backend.services.auth_service import ALLOWED_ALERT_EDITOR_ROLES, auth_service, now_24h
+from backend.services.audit_integrity import allow_anonymous_audit, require_auth_for_reports
+from backend.services.auth_service import ALLOWED_ALERT_EDITOR_ROLES, auth_service, get_client_ip, now_24h
 from backend.services.database import get_db_connection
 from backend.services.graph_service import graph_service
 from backend.services.risk_service import risk_service
@@ -233,13 +234,16 @@ def get_investigation_dossier(
         raise HTTPException(status_code=404, detail="Wallet not found.")
 
     sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
-    auth_service.log_audit(
-        sess["username"] if sess else "public_readonly",
-        sess["role"] if sess else "anonymous",
-        "view_investigation",
-        "ALLOWED",
-        f"Dossier accessed for {wallet_id}",
-    )
+    if require_auth_for_reports() and not sess:
+        raise HTTPException(status_code=401, detail="Authentication required to access investigation dossiers.")
+    if sess or allow_anonymous_audit(get_client_ip(request), "view_investigation", wallet_id):
+        auth_service.log_audit(
+            sess["username"] if sess else "public_readonly",
+            sess["role"] if sess else "anonymous",
+            "view_investigation",
+            "ALLOWED",
+            f"Dossier accessed for {wallet_id}",
+        )
 
     conn = get_db_connection()
     try:
@@ -281,13 +285,16 @@ def get_evidence_report(
         raise HTTPException(status_code=404, detail="Wallet not found.")
 
     sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
-    auth_service.log_audit(
-        sess["username"] if sess else "public_readonly",
-        sess["role"] if sess else "anonymous",
-        "view_report",
-        "ALLOWED",
-        f"Report compiled for {wallet_id}",
-    )
+    if require_auth_for_reports() and not sess:
+        raise HTTPException(status_code=401, detail="Authentication required to access forensic reports.")
+    if sess or allow_anonymous_audit(get_client_ip(request), "view_report", wallet_id):
+        auth_service.log_audit(
+            sess["username"] if sess else "public_readonly",
+            sess["role"] if sess else "anonymous",
+            "view_report",
+            "ALLOWED",
+            f"Report compiled for {wallet_id}",
+        )
 
     conn = get_db_connection()
     try:
@@ -422,13 +429,16 @@ def export_report_csv_server(
         conn.close()
 
     sess, _ = auth_service.get_session_from_request(request, enforce_csrf=False)
-    auth_service.log_audit(
-        sess["username"] if sess else "public_readonly",
-        sess["role"] if sess else "anonymous",
-        "export_report_csv",
-        "ALLOWED",
-        f"Formula-safe CSV exported for {wallet_id} ({len(rows)} rows)",
-    )
+    if require_auth_for_reports() and not sess:
+        raise HTTPException(status_code=401, detail="Authentication required to export CSV reports.")
+    if sess or allow_anonymous_audit(get_client_ip(request), "export_report_csv", wallet_id):
+        auth_service.log_audit(
+            sess["username"] if sess else "public_readonly",
+            sess["role"] if sess else "anonymous",
+            "export_report_csv",
+            "ALLOWED",
+            f"Formula-safe CSV exported for {wallet_id} ({len(rows)} rows)",
+        )
 
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")

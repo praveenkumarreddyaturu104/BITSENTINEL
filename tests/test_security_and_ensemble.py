@@ -83,7 +83,7 @@ class TestSecurityAndEnsemble(unittest.TestCase):
             missing = self.client.patch("/api/v1/alerts/A-DOES-NOT-EXIST", json={"status": "Resolved"}, headers=headers)
             self.assertEqual(missing.status_code, 404)
 
-            fb_unauth = self.client.post("/api/v1/alerts/A-1042/feedback", json={"feedback": "false_positive", "note": "test"})
+            fb_unauth = TestClient(app).post("/api/v1/alerts/A-1042/feedback", json={"feedback": "false_positive", "note": "test"})
             self.assertEqual(fb_unauth.status_code, 401)
 
             fb_ok = self.client.post(
@@ -170,9 +170,9 @@ class TestSecurityAndEnsemble(unittest.TestCase):
         self.assertIn(">AAI<", html)
         self.assertIn("Date &amp; Time (24h)", html)
 
-        # Verify Mempool recent tx scoring emits strict 24h YYYY-MM-DD HH:MM:SS timestamp
+        # Verify Mempool recent tx scoring emits strict 24h YYYY-MM-DD HH:MM:SS UTC timestamp (SEC-F05)
         scored = mempool_service._score_live_recent_tx({"txid": "a" * 64, "fee": 500, "vsize": 200, "value": 100000})
-        self.assertRegex(scored["timestamp_24h"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+        self.assertRegex(scored["timestamp_24h"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC$")
 
     def test_rbac_only_ml_and_xml_engineers_can_update_model(self):
         import re
@@ -441,6 +441,150 @@ class TestSecurityAndEnsemble(unittest.TestCase):
                 self.assertIn("512 MB", res.json()["detail"])
         finally:
             self.client.post("/api/v1/auth/logout", headers=hdr)
+
+    def test_v23_hashing_policy_cookie_csrf_and_xff(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from starlette.requests import Request
+        from backend.services import auth_service as auth_mod
+
+        # 1. Weak password rejected; strict policy enforces >= 12
+        ok_short, _ = auth_mod.validate_password_policy("admin", "123456")
+        self.assertFalse(ok_short)
+        ok_common, _ = auth_mod.validate_password_policy("admin", "password123")
+        self.assertFalse(ok_common)
+        with mock.patch.dict(os.environ, {"STRICT_PASSWORD_POLICY": "true", "PASSWORD_MIN_LENGTH": "12"}, clear=False):
+            ok_10, _ = auth_mod.validate_password_policy("ml_lead", "ValidTen1!")
+            self.assertFalse(ok_10)
+            ok_14, _ = auth_mod.validate_password_policy("ml_lead", "VeryStrongPass!99")
+            self.assertTrue(ok_14)
+
+        # 2. Password hashing upgrades legacy PBKDF2 to scrypt/argon2id & stale prod env revokes user
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            users_path = tmp_dir / "auth_users.json"
+            creds_path = tmp_dir / "demo_credentials.local.txt"
+            import hashlib, json
+            salt = b"0123456789abcdef"
+            dk = hashlib.pbkdf2_hmac("sha256", b"LegacyStrongPw!1", salt, 120_000)
+            users_path.write_text(json.dumps({
+                "ml_lead": {"role": "ml_engineer", "salt": salt.hex(), "password_hash": dk.hex(), "algo": "pbkdf2_sha256$120000"}
+            }), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"ENV": "development"}, clear=False), \
+                 mock.patch.object(auth_mod, "DATA_DIR", tmp_dir), \
+                 mock.patch.object(auth_mod, "AUTH_USERS_PATH", users_path), \
+                 mock.patch.object(auth_mod, "DEMO_CREDS_PATH", creds_path):
+                svc = auth_mod.AuthService()
+                sess, code, _ = svc.login("ml_lead", "LegacyStrongPw!1", client_ip="10.0.0.1")
+                self.assertEqual(code, 200)
+                migrated = json.loads(users_path.read_text(encoding="utf-8"))["ml_lead"]
+                self.assertTrue(migrated["algo"] == "argon2id" or migrated["algo"].startswith("scrypt$"))
+
+            # Stale user must be revoked in prod when env vars are removed
+            with mock.patch.dict(os.environ, {
+                "ENV": "production",
+                "AAI_ADMIN_PASSWORD": "",
+                "AAI_ML_PASSWORD": "",
+                "AAI_XML_PASSWORD": "",
+                "AAI_ANALYST_PASSWORD": "",
+                "AAI_VIEWER_PASSWORD": "",
+            }, clear=False), \
+                 mock.patch.object(auth_mod, "DATA_DIR", tmp_dir), \
+                 mock.patch.object(auth_mod, "AUTH_USERS_PATH", users_path), \
+                 mock.patch.object(auth_mod, "DEMO_CREDS_PATH", creds_path):
+                svc_prod = auth_mod.AuthService()
+                self.assertFalse(svc_prod.has_configured_users())
+
+        # 3. Right-side X-Forwarded-For ignores spoofed leftmost IP
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/health",
+            "headers": [(b"x-forwarded-for", b"9.9.9.9, 203.0.113.5")],
+            "client": ("127.0.0.1", 1234),
+        }
+        req = Request(scope)
+        with mock.patch.dict(os.environ, {"ENV": "production", "TRUSTED_PROXY_HOPS": "1"}, clear=False):
+            self.assertEqual(auth_mod.get_client_ip(req), "203.0.113.5")
+
+        # 4. HttpOnly SameSite=Strict cookie issued & cross-origin cookie mutation rejected (CSRF 403)
+        import re
+        from backend.services.auth_service import DEMO_CREDS_PATH
+        creds = {}
+        for line in DEMO_CREDS_PATH.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"^(\w+)\s*\|\s*role=(\w+)\s*\|\s*password=(.+)$", line.strip())
+            if m:
+                creds[m.group(1)] = m.group(3).strip()
+
+        cookie_client = TestClient(app)
+        lg = cookie_client.post("/api/v1/auth/login", json={"username": "analyst_demo", "password": creds["analyst_demo"]})
+        self.assertEqual(lg.status_code, 200)
+        set_cookie = lg.headers.get("set-cookie", "").lower()
+        self.assertIn("bs_session=", set_cookie)
+        self.assertIn("httponly", set_cookie)
+        self.assertIn("samesite=strict", set_cookie)
+        try:
+            csrf_bad = cookie_client.patch(
+                "/api/v1/alerts/A-1042",
+                json={"status": "Reviewing"},
+                headers={"Origin": "https://evil.example"},
+            )
+            self.assertEqual(csrf_bad.status_code, 403)
+        finally:
+            cookie_client.post("/api/v1/auth/logout")
+
+    def test_v23_audit_chain_ml_integrity_db_wal_and_sri(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from backend.services.audit_integrity import verify_audit_chain
+        from backend.services.database import get_db_connection
+        from ml.integrity import verify_artifact_sha256
+
+        # 1. Audit chain valid
+        chk = verify_audit_chain()
+        self.assertTrue(chk["valid"])
+
+        # 2. Pure-JSON fusion params & SHA-256 manifest enabled
+        st = self.client.get("/api/v1/model/status").json()
+        self.assertTrue(st["security"]["artifact_sha256_manifest"])
+        self.assertTrue(st["security"]["zero_runtime_joblib_fusion"])
+
+        # 3. Manifest tamper rejection
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            art = tdir / "model.pkl"
+            art.write_bytes(b"good")
+            man = tdir / "manifest.sha256"
+            man.write_text("0" * 64 + "  model.pkl\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                verify_artifact_sha256(art, manifest_path=man)
+
+        # 4. SQLite WAL mode & indexes present; W-1042 vs W-981 source_mode
+        conn = get_db_connection()
+        try:
+            jmode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            self.assertEqual(str(jmode).lower(), "wal")
+            idxs = {r[1] for r in conn.execute("PRAGMA index_list('transactions')").fetchall()}
+            self.assertIn("idx_tx_source", idxs)
+        finally:
+            conn.close()
+
+        self.assertEqual(self.client.get("/api/v1/wallet/W-1042/risk").json()["source_mode"], "curated_demo_fixture")
+        self.assertEqual(self.client.get("/api/v1/wallet/W-981/risk").json()["source_mode"], "dynamic_computed")
+
+        # 5. REQUIRE_AUTH_FOR_REPORTS=true blocks unauth report/CSV access
+        with mock.patch.dict(os.environ, {"REQUIRE_AUTH_FOR_REPORTS": "true"}, clear=False):
+            r_unauth = self.client.get("/api/v1/report/W-1042")
+            self.assertEqual(r_unauth.status_code, 401)
+            c_unauth = self.client.get("/api/v1/report/W-1042/csv")
+            self.assertEqual(c_unauth.status_code, 401)
+
+        # 6. SRI integrity attributes present on vendored scripts in HTML
+        html = self.client.get("/").text
+        self.assertIn('integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4"', html)
+        self.assertIn('integrity="sha384-J7Q85oZE4GJ/e7+n2aOQsLXfDwwfnA8S2nZAL5BpFsfpCF84zQD7LroZ/dMnLgex"', html)
 
 
 if __name__ == "__main__":

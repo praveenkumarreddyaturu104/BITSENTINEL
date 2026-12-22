@@ -39,6 +39,7 @@ from urllib.parse import urlparse
 from fastapi import Request
 
 from backend.config import ALLOWED_ORIGINS, DATA_DIR
+from backend.services.audit_integrity import ensure_audit_chain_columns, insert_chained_audit
 from backend.services.database import get_db_connection
 
 try:
@@ -264,21 +265,9 @@ class AuthService:
         self._ensure_users_file()
 
     def _init_tables(self) -> None:
+        ensure_audit_chain_columns()
         conn = get_db_connection()
         try:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS model_audit_log (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    timestamp_24h TEXT NOT NULL,
-                    actor TEXT NOT NULL,
-                    role TEXT NOT NULL,
-                    action TEXT NOT NULL,
-                    outcome TEXT NOT NULL,
-                    details TEXT
-                )
-                """
-            )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS login_attempts (
@@ -559,18 +548,7 @@ class AuthService:
         return revoked
 
     def log_audit(self, actor: str, role: str, action: str, outcome: str, details: str = "") -> None:
-        conn = get_db_connection()
-        try:
-            conn.execute(
-                """
-                INSERT INTO model_audit_log (timestamp_24h, actor, role, action, outcome, details)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (now_24h(), str(actor)[:64], str(role)[:32], str(action)[:64], str(outcome)[:16], str(details)[:280]),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        insert_chained_audit(now_24h(), actor, role, action, outcome, details)
 
     def get_audit_log(self, limit: int = 40) -> List[Dict[str, Any]]:
         conn = get_db_connection()
