@@ -15,43 +15,44 @@ class GraphService:
     def build_full_graph(self) -> nx.DiGraph:
         G = nx.DiGraph()
         conn = get_db_connection()
-        cursor = conn.cursor()
+        try:
+            cursor = conn.cursor()
 
-        # Add wallet nodes
-        cursor.execute("SELECT wallet_id, risk_score, risk_level, degree, fan_in, fan_out FROM wallets")
-        for row in cursor.fetchall():
-            G.add_node(
-                row["wallet_id"],
-                node_type="wallet",
-                risk_score=row["risk_score"],
-                risk_level=row["risk_level"],
-                degree=row["degree"],
-                fan_in=row["fan_in"],
-                fan_out=row["fan_out"]
-            )
-
-        # Add edges from transactions
-        cursor.execute("SELECT tx_id, source_wallet, dest_wallet, amount_btc, fee_btc, timestamp, is_suspicious FROM transactions")
-        for row in cursor.fetchall():
-            src = row["source_wallet"]
-            dest = row["dest_wallet"]
-            if src and dest:
-                if not G.has_node(src):
-                    G.add_node(src, node_type="wallet", risk_score=30.0, risk_level="LOW", degree=1, fan_in=0, fan_out=1)
-                if not G.has_node(dest):
-                    G.add_node(dest, node_type="wallet", risk_score=30.0, risk_level="LOW", degree=1, fan_in=1, fan_out=0)
-
-                G.add_edge(
-                    src,
-                    dest,
-                    tx_id=row["tx_id"],
-                    amount_btc=row["amount_btc"],
-                    fee_btc=row["fee_btc"],
-                    timestamp=row["timestamp"],
-                    is_suspicious=bool(row["is_suspicious"])
+            # Add wallet nodes
+            cursor.execute("SELECT wallet_id, risk_score, risk_level, degree, fan_in, fan_out FROM wallets")
+            for row in cursor.fetchall():
+                G.add_node(
+                    row["wallet_id"],
+                    node_type="wallet",
+                    risk_score=row["risk_score"],
+                    risk_level=row["risk_level"],
+                    degree=row["degree"],
+                    fan_in=row["fan_in"],
+                    fan_out=row["fan_out"]
                 )
 
-        conn.close()
+            # Add edges from transactions
+            cursor.execute("SELECT tx_id, source_wallet, dest_wallet, amount_btc, fee_btc, timestamp, is_suspicious FROM transactions")
+            for row in cursor.fetchall():
+                src = row["source_wallet"]
+                dest = row["dest_wallet"]
+                if src and dest:
+                    if not G.has_node(src):
+                        G.add_node(src, node_type="wallet", risk_score=30.0, risk_level="LOW", degree=1, fan_in=0, fan_out=1)
+                    if not G.has_node(dest):
+                        G.add_node(dest, node_type="wallet", risk_score=30.0, risk_level="LOW", degree=1, fan_in=1, fan_out=0)
+
+                    G.add_edge(
+                        src,
+                        dest,
+                        tx_id=row["tx_id"],
+                        amount_btc=row["amount_btc"],
+                        fee_btc=row["fee_btc"],
+                        timestamp=row["timestamp"],
+                        is_suspicious=bool(row["is_suspicious"])
+                    )
+        finally:
+            conn.close()
         self._graph = G
         return G
 
